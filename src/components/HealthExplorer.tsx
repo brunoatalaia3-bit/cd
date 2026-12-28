@@ -36,6 +36,7 @@ import { getDefaultDirectorPhoto, getDefaultDirecaoPhotos } from '../data/direco
 import { SafeImage } from './common/SafeImage';
 import { usePagination } from '../hooks/usePagination';
 import { PaginationControls } from './common/PaginationControls';
+import { resolvePortalAssetUrl } from '../utils/portalPaths';
 
 const INITIAL_FACILITIES: HealthFacility[] = [
   {
@@ -1044,7 +1045,7 @@ export const HealthExplorer: React.FC<HealthExplorerProps> = ({
                 <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-rose-50/60 border border-rose-100 shrink-0 relative flex items-center justify-center shadow-2xs">
                   {facility.foto_url || (facility.imagens && facility.imagens[0]) ? (
                     <img 
-                      src={facility.foto_url || facility.imagens![0]} 
+                      src={resolvePortalAssetUrl(facility.foto_url || facility.imagens![0])} 
                       alt={facility.name} 
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       onError={(e) => {
@@ -1204,7 +1205,7 @@ export const HealthExplorer: React.FC<HealthExplorerProps> = ({
             {(selectedFacility.foto_url || (selectedFacility.imagens && selectedFacility.imagens[0])) && (
               <div className="w-full h-24 sm:h-32 bg-slate-900 relative overflow-hidden shrink-0 border-b border-slate-200">
                 <img
-                  src={selectedFacility.foto_url || selectedFacility.imagens![0]}
+                  src={resolvePortalAssetUrl(selectedFacility.foto_url || selectedFacility.imagens![0])}
                   alt={selectedFacility.name}
                   className="w-full h-full object-cover object-center"
                 />
@@ -1414,11 +1415,11 @@ export const HealthExplorer: React.FC<HealthExplorerProps> = ({
                           {fotosInfra.map((imgSrc, imgIdx) => (
                             <div key={imgIdx} className="border border-[#DEE2E6] rounded-xl overflow-hidden bg-slate-900 group shadow-xs">
                               <img 
-                                src={imgSrc} 
+                                src={resolvePortalAssetUrl(imgSrc)} 
                                 alt={`Infraestrutura da unidade ${selectedFacility.name} - Registo ${imgIdx + 1}`} 
                                 className="w-full h-44 object-cover group-hover:scale-105 transition-transform duration-300"
                                 onError={(e) => {
-                                  (e.target as HTMLImageElement).src = defaultImgs[imgIdx % 2];
+                                  (e.target as HTMLImageElement).src = resolvePortalAssetUrl(defaultImgs[imgIdx % 2]);
                                 }}
                               />
                               <div className="p-2.5 bg-white border-t border-slate-100 flex items-center justify-between">

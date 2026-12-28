@@ -7,6 +7,7 @@
  */
 
 import { obterTokenSessao, limparSessao } from '../utils/session';
+import { resolvePortalAssetUrl } from '../utils/portalPaths';
 
 export type DataBackendMode = 'php' | 'firebase';
 
@@ -117,8 +118,13 @@ export function isPhpModuleEnabled(module?: PhpModuleName): boolean {
 
 export function getPhpApiBaseUrl(): string {
   const configured = readEnv('VITE_API_BASE_URL');
-  const base = configured || '/api/v1';
-  return base.replace(/\/+$/, '');
+  if (configured) {
+    if (configured === '/api/v1' || configured === './api/v1') {
+      return resolvePortalAssetUrl('/api/v1').replace(/\/+$/, '');
+    }
+    return configured.replace(/\/+$/, '');
+  }
+  return resolvePortalAssetUrl('/api/v1').replace(/\/+$/, '');
 }
 
 export function buildPhpApiUrl(

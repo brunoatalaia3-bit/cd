@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { DadosFichaNormalizados } from '../../data/direcoesFormulariosSchema';
 import { descarregarImagemSegura } from '../../utils/pdfDocumentGenerator';
+import { resolvePortalAssetUrl } from '../../utils/portalPaths';
 
 export interface FichaInstitucionalResponsivaProps {
   dados: DadosFichaNormalizados;
@@ -161,7 +162,7 @@ export const FichaInstitucionalResponsiva: React.FC<FichaInstitucionalResponsiva
               {dados.directorFoto ? (
                 <>
                   <img
-                    src={dados.directorFoto}
+                    src={resolvePortalAssetUrl(dados.directorFoto)}
                     alt={dados.directorNome}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
@@ -326,7 +327,7 @@ export const FichaInstitucionalResponsiva: React.FC<FichaInstitucionalResponsiva
                     className="aspect-[4/3] bg-slate-100 relative overflow-hidden cursor-pointer group"
                   >
                     <img
-                      src={foto.url}
+                      src={resolvePortalAssetUrl(foto.url)}
                       alt={foto.titulo}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
@@ -457,7 +458,7 @@ export const FichaInstitucionalResponsiva: React.FC<FichaInstitucionalResponsiva
                 </button>
               )}
               <img
-                src={todasFotosGaleria[zoomIndex].url}
+                src={resolvePortalAssetUrl(todasFotosGaleria[zoomIndex].url)}
                 alt={todasFotosGaleria[zoomIndex].titulo}
                 referrerPolicy="no-referrer"
                 className="max-h-[65vh] w-auto max-w-full object-contain rounded-lg"

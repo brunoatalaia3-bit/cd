@@ -11,6 +11,7 @@ import { SearchBar } from './components/SearchBar';
 import { Home } from './pages/Home';
 import { limparBase64LegadoLocalStorage } from './utils/imageOptimizer';
 import { apiLimparLocalStorageLegado } from './services/apiConfig';
+import { getPortalBasePath, resolvePortalAssetUrl } from './utils/portalPaths';
 import { Building2 } from 'lucide-react';
 
 const Administration = lazy(() => import('./pages/Administration').then(m => ({ default: m.Administration })));
@@ -56,7 +57,7 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
     } catch {
       // ignore
     }
-    window.location.href = '/';
+    window.location.href = getPortalBasePath();
   };
 
   render() {
@@ -118,7 +119,7 @@ function AppContent() {
   return (
     <div 
       className="min-h-screen text-[#212529] flex flex-col justify-between font-sans selection:bg-[#1054A3]/10 selection:text-[#1054A3] relative bg-cover bg-center bg-no-repeat"
-      style={{ backgroundImage: "url('/IMG-20260703-WA0032.webp')" }}
+      style={{ backgroundImage: `url('${resolvePortalAssetUrl('/IMG-20260703-WA0032.webp')}')` }}
     >
       {/* Semi-transparent overlay for maximum contrast and readability */}
       <div className="absolute inset-0 bg-[#F8FAFC]/94 pointer-events-none z-0"></div>

@@ -1,5 +1,6 @@
 import React from 'react';
 import { INSIGNIA_ANGOLA_URL } from '../utils/insigniaAngola';
+import { resolvePortalAssetUrl } from '../utils/portalPaths';
 
 interface InsigniaProps {
   className?: string;
@@ -14,7 +15,7 @@ export const InsigniaAngola: React.FC<InsigniaProps> = ({
 }) => {
   return (
     <img
-      src={INSIGNIA_ANGOLA_URL}
+      src={resolvePortalAssetUrl(INSIGNIA_ANGOLA_URL)}
       alt={alt}
       title={title}
       className={`select-none shrink-0 ${className}`}

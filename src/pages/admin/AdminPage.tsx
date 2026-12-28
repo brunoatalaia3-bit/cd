@@ -53,6 +53,7 @@ import { isPhpModuleEnabled, phpRequest } from '../../services/phpApiClient';
 import { normalizeUserFromPhp } from '../../services/phpContracts';
 import { guardarSessao, limparSessao, obterTokenSessao } from '../../utils/session';
 import { AdminPerfilModal } from '../../components/admin/AdminPerfilModal';
+import { resolvePortalAssetUrl } from '../../utils/portalPaths';
 import { AdminExecutiveOverview } from '../../components/admin/AdminExecutiveOverview';
 import { AdminDirecoesExecutivas } from '../../components/admin/AdminDirecoesExecutivas';
 
@@ -1687,7 +1688,7 @@ export const AdminPage: React.FC = () => {
             >
               {userSession.foto ? (
                 <img 
-                  src={userSession.foto} 
+                  src={resolvePortalAssetUrl(userSession.foto)} 
                   alt={userSession.nome} 
                   className="w-8 h-8 rounded-full object-cover ring-2 ring-white/60 shadow-xs shrink-0" 
                 />
@@ -1727,7 +1728,7 @@ export const AdminPage: React.FC = () => {
               <div className="flex items-center gap-2.5 min-w-0">
                 {userSession.foto ? (
                   <img 
-                    src={userSession.foto} 
+                    src={resolvePortalAssetUrl(userSession.foto)} 
                     alt={userSession.nome} 
                     className="w-9 h-9 rounded-full object-cover ring-2 ring-[#1054A3]/20 shrink-0" 
                   />
@@ -1805,7 +1806,7 @@ export const AdminPage: React.FC = () => {
                     <div className="flex items-center gap-2.5 min-w-0">
                       {userSession.foto ? (
                         <img 
-                          src={userSession.foto} 
+                          src={resolvePortalAssetUrl(userSession.foto)} 
                           alt={userSession.nome} 
                           className="w-9 h-9 rounded-full object-cover ring-2 ring-[#1054A3]/20 shrink-0" 
                         />

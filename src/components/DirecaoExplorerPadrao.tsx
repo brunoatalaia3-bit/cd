@@ -28,6 +28,7 @@ import {
 } from '../data/municipalStore';
 import { InstituicaoMunicipal } from '../types';
 import { SafeImage } from './common/SafeImage';
+import { resolvePortalAssetUrl } from '../utils/portalPaths';
 import { 
   descarregarSomenteFichaOficial, 
   converterProtocoloParaPdfOptions,
@@ -1196,7 +1197,7 @@ export const DirecaoExplorerPadrao: React.FC<DirecaoExplorerPadraoProps> = ({
                   <div className="flex items-center gap-1.5 bg-slate-50 p-1 rounded-lg border border-slate-200/80">
                     <div className="relative group/thumb">
                       <img 
-                        src={infraPhotos[0]} 
+                        src={resolvePortalAssetUrl(infraPhotos[0])} 
                         alt="Infraestrutura 1" 
                         className="w-14 h-12 rounded-md object-cover border border-slate-200"
                       />
@@ -1204,7 +1205,7 @@ export const DirecaoExplorerPadrao: React.FC<DirecaoExplorerPadraoProps> = ({
                     </div>
                     <div className="relative group/thumb">
                       <img 
-                        src={infraPhotos[1] || infraPhotos[0]} 
+                        src={resolvePortalAssetUrl(infraPhotos[1] || infraPhotos[0])} 
                         alt="Infraestrutura 2" 
                         className="w-14 h-12 rounded-md object-cover border border-slate-200"
                       />

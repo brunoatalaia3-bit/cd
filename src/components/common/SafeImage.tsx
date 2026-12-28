@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Building2, Image as ImageIcon, User } from 'lucide-react';
 import { normalizePortalImageUrl } from '../../services/phpContracts';
+import { resolvePortalAssetUrl } from '../../utils/portalPaths';
 
 export interface SafeImageProps {
   src?: string | null;
@@ -27,7 +28,7 @@ export const SafeImage: React.FC<SafeImageProps> = ({
   loading = 'lazy',
   decoding = 'async'
 }) => {
-  const cleanSrc = normalizePortalImageUrl(src);
+  const cleanSrc = resolvePortalAssetUrl(normalizePortalImageUrl(src));
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {

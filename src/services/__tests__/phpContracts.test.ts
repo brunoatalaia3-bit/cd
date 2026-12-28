@@ -30,6 +30,10 @@ import {
   readCookieValue,
   buildCsrfHeaders
 } from '../phpApiClient.ts';
+import {
+  getPortalBasePath,
+  resolvePortalAssetUrl
+} from '../../utils/portalPaths.ts';
 
 const MOCK_CATALOGS: PhpCatalogs = {
   direcoes: [
@@ -508,5 +512,37 @@ describe('Image URL Normalization (Zero External Fallback Domain)', () => {
     assert.equal(normalizePortalImageUrl('https://external-site.example/random.jpg'), '');
     assert.equal(normalizePortalImageUrl('/api/v1/documentos/download.php?uuid=1234&inline=1'), '/api/v1/documentos/download.php?uuid=1234&inline=1');
     assert.equal(normalizePortalImageUrl('src/assets/images/logo.png'), '/logo.png');
+  });
+
+  it('resolves asset and API paths cleanly for root and XAMPP subfolder deployments', () => {
+    assert.equal(getPortalBasePath('/'), '/');
+    assert.equal(getPortalBasePath('/cacuaco_digital_php_mysql/'), '/cacuaco_digital_php_mysql/');
+    assert.equal(getPortalBasePath('/cacuaco_digital_php_mysql'), '/cacuaco_digital_php_mysql/');
+    assert.equal(getPortalBasePath('/cacuaco_digital_php_mysql/index.html'), '/cacuaco_digital_php_mysql/');
+
+    assert.equal(
+      resolvePortalAssetUrl('/IMG-20260703-WA0032.webp', '/cacuaco_digital_php_mysql/'),
+      '/cacuaco_digital_php_mysql/IMG-20260703-WA0032.webp'
+    );
+    assert.equal(
+      resolvePortalAssetUrl('/assets/aistudio/image_768eb6df.png', '/cacuaco_digital_php_mysql/'),
+      '/cacuaco_digital_php_mysql/assets/aistudio/image_768eb6df.png'
+    );
+    assert.equal(
+      resolvePortalAssetUrl('/api/v1', '/cacuaco_digital_php_mysql/'),
+      '/cacuaco_digital_php_mysql/api/v1'
+    );
+    assert.equal(
+      resolvePortalAssetUrl('/cacuaco_digital_php_mysql/uploads/foto.webp', '/cacuaco_digital_php_mysql/'),
+      '/cacuaco_digital_php_mysql/uploads/foto.webp'
+    );
+    assert.equal(
+      resolvePortalAssetUrl('data:image/png;base64,AAA', '/cacuaco_digital_php_mysql/'),
+      'data:image/png;base64,AAA'
+    );
+    assert.equal(
+      resolvePortalAssetUrl('/IMG-20260703-WA0032.webp', '/'),
+      '/IMG-20260703-WA0032.webp'
+    );
   });
 });

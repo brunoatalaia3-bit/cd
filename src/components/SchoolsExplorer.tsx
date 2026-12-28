@@ -34,6 +34,7 @@ import { getDefaultDirectorPhoto, getDefaultDirecaoPhotos } from '../data/direco
 import { SafeImage } from './common/SafeImage';
 import { usePagination } from '../hooks/usePagination';
 import { PaginationControls } from './common/PaginationControls';
+import { resolvePortalAssetUrl } from '../utils/portalPaths';
 export type { Escola };
 
 // Lista inicial de escolas do município de Cacuaco
@@ -871,7 +872,7 @@ export const SchoolsExplorer: React.FC = () => {
                 <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 shrink-0 relative flex items-center justify-center shadow-2xs">
                   {escola.foto_url || (escola.imagens && escola.imagens[0]) ? (
                     <img 
-                      src={escola.foto_url || escola.imagens![0]} 
+                      src={resolvePortalAssetUrl(escola.foto_url || escola.imagens![0])} 
                       alt={escola.nome} 
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       onError={(e) => {
@@ -1032,7 +1033,7 @@ export const SchoolsExplorer: React.FC = () => {
             {(escolaSelecionada.foto_url || (escolaSelecionada.imagens && escolaSelecionada.imagens[0])) && (
               <div className="w-full h-24 sm:h-32 bg-slate-900 relative overflow-hidden shrink-0 border-b border-slate-200">
                 <img
-                  src={escolaSelecionada.foto_url || escolaSelecionada.imagens![0]}
+                  src={resolvePortalAssetUrl(escolaSelecionada.foto_url || escolaSelecionada.imagens![0])}
                   alt={escolaSelecionada.nome}
                   className="w-full h-full object-cover object-center"
                 />
@@ -1336,11 +1337,11 @@ export const SchoolsExplorer: React.FC = () => {
                           {fotosInfra.map((imgSrc, imgIdx) => (
                             <div key={imgIdx} className="border border-[#DEE2E6] rounded-xl overflow-hidden bg-slate-900 group shadow-xs">
                               <img 
-                                src={imgSrc} 
+                                src={resolvePortalAssetUrl(imgSrc)} 
                                 alt={`Infraestrutura da escola ${escolaSelecionada.nome} - Registo ${imgIdx + 1}`} 
                                 className="w-full h-48 object-cover group-hover:scale-105 transition-transform duration-300"
                                 onError={(e) => {
-                                  (e.target as HTMLImageElement).src = defaultImgs[imgIdx % 2];
+                                  (e.target as HTMLImageElement).src = resolvePortalAssetUrl(defaultImgs[imgIdx % 2]);
                                 }}
                               />
                               <div className="p-2.5 bg-white border-t border-slate-100 flex items-center justify-between">

@@ -30,6 +30,7 @@ import {
   CitizenProtocol 
 } from '../data/municipalStore';
 import { fsSubscreverConfiguracao } from '../services/firestoreService';
+import { resolvePortalAssetUrl } from '../utils/portalPaths';
 
 export const Administration: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -430,7 +431,7 @@ export const Administration: React.FC = () => {
           <div className="md:col-span-4 lg:col-span-3">
             <div className="relative w-full h-72 rounded-xl overflow-hidden shadow-md border-2 border-slate-200 bg-slate-100 group">
               <img 
-                src={adminData.administradorPrincipal.photo || '/fernando_francisco_joao.jpg'} 
+                src={resolvePortalAssetUrl(adminData.administradorPrincipal.photo || '/fernando_francisco_joao.jpg')} 
                 alt={adminData.administradorPrincipal.name}
                 loading="lazy"
                 decoding="async"
@@ -438,7 +439,7 @@ export const Administration: React.FC = () => {
                 onError={(e) => {
                   const target = e.currentTarget;
                   if (!target.src.includes('fernando_francisco_joao')) {
-                    target.src = '/fernando_francisco_joao.jpg';
+                    target.src = resolvePortalAssetUrl('/fernando_francisco_joao.jpg');
                   }
                 }}
               />
@@ -573,7 +574,7 @@ export const Administration: React.FC = () => {
                   {/* Fotografia Oficial do Administrador Adjunto */}
                   <div className="w-full sm:w-28 h-44 sm:h-36 rounded-xl overflow-hidden shrink-0 shadow-xs border border-slate-200 bg-slate-100 relative group">
                     <img 
-                      src={adj.photo || (isPoliticaSocial ? '/alcresia_cavala.jpg' : isEconomica ? '/almeida_inacio.jpg' : '/evandro_paim.jpg')} 
+                      src={resolvePortalAssetUrl(adj.photo || (isPoliticaSocial ? '/alcresia_cavala.jpg' : isEconomica ? '/almeida_inacio.jpg' : '/evandro_paim.jpg'))} 
                       alt={adj.name} 
                       loading="lazy"
                       decoding="async"
@@ -582,11 +583,11 @@ export const Administration: React.FC = () => {
                         const target = e.currentTarget;
                         target.onerror = null;
                         if (isPoliticaSocial) {
-                          target.src = '/alcresia_cavala.jpg';
+                          target.src = resolvePortalAssetUrl('/alcresia_cavala.jpg');
                         } else if (isEconomica) {
-                          target.src = '/almeida_inacio.jpg';
+                          target.src = resolvePortalAssetUrl('/almeida_inacio.jpg');
                         } else {
-                          target.src = '/evandro_paim.jpg';
+                          target.src = resolvePortalAssetUrl('/evandro_paim.jpg');
                         }
                       }}
                     />

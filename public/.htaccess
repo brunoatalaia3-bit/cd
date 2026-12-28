@@ -1,11 +1,10 @@
 # =====================================================================
-# CONFIGURAÇÃO APACHE / INFINITYFREE - PORTAL CACUACO DIGITAL
-# 100% Compatível com Hospedagem InfinityFree, XAMPP e Apache Local
+# CONFIGURAÇÃO APACHE / XAMPP / INFINITYFREE - PORTAL CACUACO DIGITAL
+# Compatível com subpastas (ex: /cacuaco_digital_php_mysql/) e raiz (/)
 # Redirecionamento SPA (React + Vite) e Suporte a API PHP e Uploads
 # =====================================================================
 
-# 1. DOCUMENTO PADRÃO DO DIRETÓRIO (Resolve o Erro 403 Proibido)
-# Garante que o Apache procure sempre o index.html gerado pelo React
+# 1. DOCUMENTO PADRÃO DO DIRETÓRIO (Resolve Erro 403 e garante barra final)
 <IfModule mod_dir.c>
   DirectoryIndex index.html index.php default.html
   DirectorySlash On
@@ -24,35 +23,42 @@
   AddType font/woff2 .woff2
 </IfModule>
 
-# 3. REESCRITA SPA (React Router com suporte a HashRouter e rotas limpas)
+# 3. REESCRITA SPA E PRESERVAÇÃO DA API PHP (Sem RewriteBase fixo para funcionar em subpastas)
 <IfModule mod_rewrite.c>
   RewriteEngine On
 
-  # Preservar cabeçalho Authorization Bearer em servidores Apache CGI/FastCGI (AngoWeb / cPanel)
+  # Preservar cabeçalho Authorization Bearer em servidores Apache CGI/FastCGI (XAMPP / AngoWeb / cPanel)
   RewriteCond %{HTTP:Authorization} .
   RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
-  # Não interceptar requisições para a API PHP
-  RewriteRule ^api/ - [L]
+  # Bloquear acesso HTTP direto a scripts SQL e armazenamento privado (caso estejam dentro da pasta pública)
+  RewriteRule ^(sql|storage)(/|$) - [F,L]
+
+  # Não interceptar requisições para a API PHP (/api/ e /api/v1/)
+  RewriteRule ^api(/|$) - [L]
 
   # Não interceptar requisições para ficheiros de uploads
-  RewriteRule ^uploads/ - [L]
+  RewriteRule ^uploads(/|$) - [L]
 
   # Não interceptar a pasta backend (caso mantida no servidor)
-  RewriteRule ^backend/ - [L]
+  RewriteRule ^backend(/|$) - [L]
 
-  # Se o ficheiro físico ou diretório existir (ex: /assets/..., /favicon.svg), serve diretamente
+  # Se o ficheiro físico ou diretório existir (ex: assets/*, favicon.svg), serve diretamente
   RewriteCond %{REQUEST_FILENAME} -f [OR]
   RewriteCond %{REQUEST_FILENAME} -d
   RewriteRule ^ - [L]
 
-  # Redireciona todas as demais rotas para o index.html relativo (SPA Routing)
+  # Nunca reescrever ficheiros estáticos/assets inexistentes para index.html (retorna 404 real em vez de MIME text/html)
+  RewriteRule ^assets(/|$) - [L]
+  RewriteRule \.(js|mjs|css|map|webp|png|jpe?g|gif|svg|ico|woff2?|json)$ - [L,NC]
+
+  # Redireciona todas as demais rotas para o index.html relativo à subpasta atual (SPA Routing)
   RewriteRule ^ index.html [L]
 </IfModule>
 
-# 4. Bloquear acesso a ficheiros sensíveis de configuração (.env, .git, .sql)
-# Sintaxe segura compatível com Apache 2.2 e 2.4 sem causar Erro 500 no InfinityFree
-<FilesMatch "^\.">
+# 4. Bloquear acesso HTTP direto a ficheiros sensíveis (.env, .git, .sql, config.local.php)
+# Sintaxe segura compatível com Apache 2.2 e 2.4 sem causar Erro 500
+<FilesMatch "(^\.|^config\.local\.php$)">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>
@@ -62,7 +68,7 @@
   </IfModule>
 </FilesMatch>
 
-<FilesMatch "\.(sql|log|ini|env)$">
+<FilesMatch "\.(sql|log|ini|env|lock)$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>
