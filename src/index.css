@@ -1,0 +1,59 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Global Image Object Fit & Position Optimization */
+img {
+  object-fit: cover;
+  object-position: center;
+}
+
+img.object-contain {
+  object-fit: contain;
+}
+
+img.object-top {
+  object-position: top;
+}
+
+img.object-bottom {
+  object-position: bottom;
+}
+
+/* Custom scrollbar to keep layout clean and professional */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f1f1;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c5c5c5;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #a8a8a8;
+}
+
+/* Basic utility overrides */
+html, body {
+  background-color: #F8F9FA;
+  color: #212529;
+  overflow-x: hidden;
+  max-width: 100%;
+  width: 100%;
+}
+
+#root {
+  overflow-x: hidden;
+  max-width: 100%;
+  width: 100%;
+  min-height: 100vh;
+}
