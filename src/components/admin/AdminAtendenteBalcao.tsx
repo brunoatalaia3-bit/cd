@@ -58,7 +58,7 @@ import { resolverDataUrlDocumento } from '../../utils/attachmentStorage';
 import { ComunicadoInstitucional } from '../../types';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../../firebase/config';
-import { isPhpBackendActive } from '../../services/phpApiClient';
+import { isPhpModuleEnabled } from '../../services/phpApiClient';
 import { apiEditarProtocolo, apiReencaminharProtocoloTransacional } from '../../services/apiConfig';
 import { deduplicateProtocols, sortByArrivalOrder, normalizeProtocolCode, getProtocolDeduplicationKey } from '../../utils/protocolDeduplication';
 import { usePagination } from '../../hooks/usePagination';
@@ -179,9 +179,8 @@ export const AdminAtendenteBalcao: React.FC<AdminAtendenteBalcaoProps> = ({
 
     let unsubProt = () => {};
     let unsubCom = () => {};
-    if (!isPhpBackendActive()) {
+    if (!isPhpModuleEnabled('protocolos')) {
       sincronizarProtocolosComFirestore().catch(() => {});
-      sincronizarComunicadosComFirestore().catch(() => {});
 
       unsubProt = onSnapshot(collection(db, 'protocolos'), (snapshot) => {
         if (snapshot.empty) {
@@ -210,7 +209,10 @@ export const AdminAtendenteBalcao: React.FC<AdminAtendenteBalcaoProps> = ({
       }, (err) => {
         console.warn('Escuta em tempo real de protocolos:', err);
       });
+    }
 
+    if (!isPhpModuleEnabled('comunicados')) {
+      sincronizarComunicadosComFirestore().catch(() => {});
       unsubCom = onSnapshot(collection(db, 'comunicados_institucionais'), (snapshot) => {
         if (snapshot.empty) {
           setComunicados([]);

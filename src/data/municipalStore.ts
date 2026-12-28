@@ -70,7 +70,12 @@ import {
   isPhpEnvironmentActive 
 } from '../services/apiConfig';
 import { fsSalvarConfiguracao, fsSubscreverConfiguracao } from '../services/firestoreService';
-import { isPhpBackendActive } from '../services/phpApiClient';
+import { isPhpBackendActive, isPhpModuleEnabled } from '../services/phpApiClient';
+import {
+  mapPhpEstatisticasToCards,
+  setCachedPhpEstatisticas,
+  getCachedPhpEstatisticas
+} from '../services/phpContracts';
 import { sanitizarUrlImagem } from '../utils/imageOptimizer';
 import { gerarPdfDataUrl, converterProtocoloParaPdfOptions } from '../utils/pdfDocumentGenerator';
 import { deduplicateProtocols, getProtocolDeduplicationKey } from '../utils/protocolDeduplication';
@@ -1631,6 +1636,12 @@ export const saveStatisticsConfig = (cfg: MunicipalStatisticsConfig): void => {
 
 export const getDynamicStatistics = (): StatisticItem[] => {
   const cfg = getStoredStatisticsConfig();
+  if (isPhpModuleEnabled('estatisticas')) {
+    const phpStats = getCachedPhpEstatisticas();
+    if (phpStats) {
+      return mapPhpEstatisticasToCards(phpStats, cfg) as StatisticItem[];
+    }
+  }
 
   // 1. ESCOLAS PÚBLICAS E PRIVADAS (Contagem Real da Rede Escolar Ativa)
   const escolas = getStoredSchools().filter(e => e.status !== 'Inativa' && (e as any).status !== 'Inativo' && (e as any).ativo !== false && (e as any).ativo !== 0);
@@ -1678,6 +1689,14 @@ export const getDynamicStatistics = (): StatisticItem[] => {
 
 export const syncStatisticsFromApi = async (): Promise<void> => {
   try {
+    if (isPhpModuleEnabled('estatisticas')) {
+      const res = await apiGetEstatisticas();
+      if (res?.sucesso && res.estatisticas) {
+        setCachedPhpEstatisticas(res.estatisticas);
+        window.dispatchEvent(new Event('municipal_statistics_changed'));
+        return;
+      }
+    }
     await sincronizarInstituicoesComFirestore();
     await sincronizarProtocolosComMySQL();
     window.dispatchEvent(new Event('municipal_statistics_changed'));
@@ -6299,7 +6318,7 @@ export const markAllSmsAsRead = (): void => {
   try {
     const list = getStoredComunicadosInstitucionais();
     let changed = false;
-    const phpMode = isPhpBackendActive();
+    const phpMode = isPhpModuleEnabled('comunicados');
     const updated = list.map(item => {
       if (!item.lido) {
         changed = true;

@@ -9,7 +9,7 @@
  * 5. Presets dimensionais contextuais para notícias, banners, galerias, instituições e avatares.
  */
 
-import { isPhpBackendActive, phpUploadDocument, getDocumentoDownloadUrl } from '../services/phpApiClient';
+import { isPhpModuleEnabled, phpUploadDocument, getDocumentoDownloadUrl } from '../services/phpApiClient';
 import { normalizePortalImageUrl } from '../services/phpContracts';
 
 export type ImagePresetType = 
@@ -283,7 +283,7 @@ export async function uploadImagemOtimizada(
     : 0;
 
   // 2. Em modo PHP/MySQL: envia o binário WebP para o servidor PHP guardar em disco e registar metadados no MySQL
-  if (isPhpBackendActive()) {
+  if (isPhpModuleEnabled('documentos')) {
     const ext = blob.type === 'image/jpeg' ? 'jpg' : 'webp';
     const baseName = file.name.replace(/\.[^.]+$/, '') || 'imagem';
     const optimizedFile = new File([blob], `${baseName}.${ext}`, { type: blob.type || 'image/webp' });

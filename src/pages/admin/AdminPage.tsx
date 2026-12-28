@@ -48,8 +48,10 @@ import { DIRECAO_CONFIGS } from '../../data/direcoesEntidadesData';
 import { HealthExplorer } from '../../components/HealthExplorer';
 import { DIRECOES_MUNICIPAIS_DATA } from '../../data/direcoesData';
 import { getStoredNews, authenticateUser, UserAccountItem, getStoredUsers, saveStoredUsers, getStoredProtocols, getStoredComunicadosInstitucionais, markAllSmsAsRead } from '../../data/municipalStore';
-import { apiLoginAdmin, apiLogoutAdmin, USE_PHP_BACKEND, isPhpEnvironmentActive } from '../../services/apiConfig';
-import { guardarSessao, limparSessao } from '../../utils/session';
+import { apiLoginAdmin, apiLogoutAdmin, USE_PHP_BACKEND, isPhpEnvironmentActive, isPhpModuleActive } from '../../services/apiConfig';
+import { isPhpModuleEnabled, phpRequest } from '../../services/phpApiClient';
+import { normalizeUserFromPhp } from '../../services/phpContracts';
+import { guardarSessao, limparSessao, obterTokenSessao } from '../../utils/session';
 import { AdminPerfilModal } from '../../components/admin/AdminPerfilModal';
 import { AdminExecutiveOverview } from '../../components/admin/AdminExecutiveOverview';
 import { AdminDirecoesExecutivas } from '../../components/admin/AdminDirecoesExecutivas';
@@ -248,6 +250,44 @@ export const AdminPage: React.FC = () => {
     window.addEventListener('cacuaco_session_expired', onSessionExpired);
     return () => window.removeEventListener('cacuaco_session_expired', onSessionExpired);
   }, []);
+
+  // Restaurar sessão HTTP-only / cookie no servidor PHP caso não exista cache local
+  useEffect(() => {
+    if (!isPhpModuleEnabled('auth') || isAuthenticated) return;
+    let active = true;
+    phpRequest('auth/me.php', { ignoreUnauthorizedEvent: true })
+      .then((res) => {
+        if (!active || !res?.success || !res?.data) return;
+        const u = normalizeUserFromPhp(res.data);
+        const userNivel = (u.nivel_acesso as any) || (u.nivel as any) || 'gestor_direcao';
+        const userAmbitoTipo = u.ambitoTipo || 'municipio';
+        const sessionObj: AdminUserSession = {
+          id: String(u.id || '1'),
+          nome: u.nome,
+          cargo: u.cargo,
+          email: u.email,
+          nivel: userNivel,
+          ambitoTipo: userAmbitoTipo,
+          direcaoId: u.direcaoId,
+          direcaoNome: u.direcaoNome,
+          areaSetorial: u.areaSetorial,
+          instituicoesIds: u.instituicoesIds,
+          instituicaoDesignada: u.instituicaoDesignada,
+          ambito: getAmbitoLabel(userAmbitoTipo, u.direcaoId, u.instituicoesIds),
+          permissoes: u.permissoes || ['visualizar'],
+          badge: getRoleBadgeText(userNivel, u.direcaoId, u.instituicoesIds, u.instituicaoDesignada, u.cargo)
+        };
+        setUserSession(sessionObj);
+        guardarSessao(sessionObj, obterTokenSessao() || '', 'dashboard');
+        setIsAuthenticated(true);
+      })
+      .catch(() => {
+        // Sem sessão cookie ativa no servidor PHP — mantém ecrã de login
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
 
   // NAVEGAÇÃO PRINCIPAL (EXATAMENTE 6 MENUS PRINCIPAIS)
   const [activeMainTab, setActiveMainTab] = useState<MainMenuType>('dashboard');
@@ -570,7 +610,7 @@ export const AdminPage: React.FC = () => {
         return;
       }
     } catch (err: any) {
-      if (USE_PHP_BACKEND || isPhpEnvironmentActive()) {
+      if (USE_PHP_BACKEND || isPhpEnvironmentActive() || isPhpModuleActive('auth')) {
         setLoginError(err?.message || 'Não foi possível autenticar no servidor PHP.');
         return;
       }
@@ -578,7 +618,7 @@ export const AdminPage: React.FC = () => {
     }
 
     // Em modo PHP/MySQL, nunca permitir login por fallback local no navegador
-    if (USE_PHP_BACKEND || isPhpEnvironmentActive()) {
+    if (USE_PHP_BACKEND || isPhpEnvironmentActive() || isPhpModuleActive('auth')) {
       setLoginError('Credenciais inválidas ou conta inativa.');
       return;
     }

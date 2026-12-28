@@ -32,7 +32,12 @@ try {
          ORDER BY f.ordem ASC, f.id ASC"
     );
     $stmt->execute($params);
-    $rows = $stmt->fetchAll();
+    $rows = array_map(static function (array $r): array {
+        $r['id'] = (int)$r['id'];
+        $r['direcao_id'] = $r['direcao_id'] !== null ? (int)$r['direcao_id'] : null;
+        $r['ordem'] = (int)$r['ordem'];
+        return $r;
+    }, $stmt->fetchAll());
 
     sendJsonResponse(true, 'FAQs carregadas.', $rows, 200, ['total' => count($rows)]);
 } catch (Throwable $e) {

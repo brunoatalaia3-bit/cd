@@ -354,17 +354,28 @@ export function resolveInstitutionCatalogIds(
     missingFields.push('direcao_id');
   }
 
-  // 3. distrito_id
+  // 3. distrito_id (suporta aliases kicolo <-> kikolo, vila_sede / cacuaco_sede <-> sede)
   let distritoId = toPositiveInt(dados?.distrito_id);
   if (distritoId === null) {
     const distritoText = dados?.localizacao?.distrito || dados?.distrito || dados?.distrito_nome;
     const distToken = normalizeTextToken(distritoText);
     if (distToken) {
-      const matchedDist = catalogs.distritos.find(d =>
-        normalizeTextToken(d.codigo) === distToken ||
-        normalizeTextToken(d.nome) === distToken ||
-        normalizeTextToken(d.nome).includes(distToken)
-      );
+      const distAliases = new Set<string>([distToken]);
+      if (distToken === 'kicolo' || distToken === 'kikolo') {
+        distAliases.add('kicolo');
+        distAliases.add('kikolo');
+      }
+      if (distToken === 'sede' || distToken === 'vila_sede' || distToken === 'cacuaco_sede') {
+        distAliases.add('sede');
+        distAliases.add('cacuaco_sede');
+      }
+      const matchedDist = catalogs.distritos.find(d => {
+        const c = normalizeTextToken(d.codigo);
+        const n = normalizeTextToken(d.nome);
+        return Array.from(distAliases).some(alias =>
+          c === alias || n === alias || n.includes(alias)
+        );
+      });
       if (matchedDist) {
         distritoId = toPositiveInt(matchedDist.id);
       }
@@ -522,12 +533,45 @@ export function buildInstitutionCreatePayload(
   };
 }
 
-export function buildInstitutionEditPayload(dados: any) {
+export function buildInstitutionEditPayload(dados: any, catalogs?: PhpCatalogs) {
   const payload: Record<string, any> = {
     id: Number(dados?.id)
   };
   if (dados?.nome !== undefined) payload.nome = String(dados.nome).trim();
   if (dados?.sigla !== undefined) payload.sigla = dados.sigla;
+  if (dados?.tipo_gestao !== undefined) {
+    payload.tipo_gestao = ['publica', 'comparticipada', 'privada', 'comunitaria'].includes(dados.tipo_gestao)
+      ? dados.tipo_gestao
+      : 'publica';
+  }
+  if (catalogs) {
+    const resolved = resolveInstitutionCatalogIds(dados, catalogs);
+    if (resolved.ids) {
+      if (dados?.categoria_id !== undefined || dados?.categoria !== undefined) {
+        payload.categoria_id = resolved.ids.categoria_id;
+      }
+      if (
+        dados?.direcao_id !== undefined ||
+        dados?.direcaoId !== undefined ||
+        dados?.area_setorial !== undefined ||
+        dados?.categoria !== undefined ||
+        dados?.categoria_id !== undefined
+      ) {
+        payload.direcao_id = resolved.ids.direcao_id;
+      }
+      if (dados?.distrito_id !== undefined || dados?.localizacao?.distrito !== undefined || dados?.distrito !== undefined) {
+        payload.distrito_id = resolved.ids.distrito_id;
+      }
+      if (dados?.bairro_id !== undefined || dados?.localizacao?.bairro !== undefined || dados?.bairro !== undefined) {
+        payload.bairro_id = resolved.ids.bairro_id;
+      }
+    }
+  } else {
+    if (toPositiveInt(dados?.categoria_id)) payload.categoria_id = Number(dados.categoria_id);
+    if (toPositiveInt(dados?.direcao_id ?? dados?.direcaoId)) payload.direcao_id = Number(dados.direcao_id ?? dados.direcaoId);
+    if (toPositiveInt(dados?.distrito_id)) payload.distrito_id = Number(dados.distrito_id);
+    if (dados?.bairro_id !== undefined) payload.bairro_id = toPositiveInt(dados.bairro_id);
+  }
   const endereco = dados?.localizacao?.rua ?? dados?.endereco ?? dados?.rua;
   if (endereco !== undefined) payload.endereco = endereco;
   const telefone = dados?.contactos?.telefone ?? dados?.telefone;
@@ -548,6 +592,21 @@ export function buildInstitutionEditPayload(dados: any) {
   if (dirNome !== undefined) payload.director_nome = dirNome;
   const dirCargo = dados?.director?.cargo ?? dados?.responsavelCargo ?? dados?.responsavel_cargo ?? dados?.director_cargo;
   if (dirCargo !== undefined) payload.director_cargo = dirCargo;
+  if (dados?.foto_fachada_doc_id !== undefined) {
+    payload.foto_fachada_doc_id = toPositiveInt(dados.foto_fachada_doc_id);
+  }
+  if (dados?.foto_director_doc_id !== undefined) {
+    payload.foto_director_doc_id = toPositiveInt(dados.foto_director_doc_id);
+  }
+  if (dados?.detalhes_educacao && typeof dados.detalhes_educacao === 'object') {
+    payload.detalhes_educacao = dados.detalhes_educacao;
+  }
+  if (dados?.detalhes_saude && typeof dados.detalhes_saude === 'object') {
+    payload.detalhes_saude = dados.detalhes_saude;
+  }
+  if (Array.isArray(dados?.documento_vinculos)) {
+    payload.documento_vinculos = dados.documento_vinculos;
+  }
   if (dados?.estado_operacional !== undefined || dados?.status_operacional !== undefined || dados?.status !== undefined) {
     payload.estado_operacional = mapInstitutionOperationalStatusToPhp(
       dados?.estado_operacional ?? dados?.status_operacional ?? dados?.status
@@ -565,6 +624,8 @@ export function buildInstitutionEditPayload(dados: any) {
 export function mapInstitutionFromPhp(i: any) {
   const directorNome = i?.director_nome || i?.responsavel_nome || i?.responsavelNome || '';
   const directorCargo = i?.director_cargo || i?.responsavel_cargo || i?.responsavelCargo || 'Director da Instituição';
+  const fotoFachadaUrl = normalizePortalImageUrl(i?.foto_url || i?.fotoUrl || '');
+  const fotoDirectorUrl = normalizePortalImageUrl(i?.foto_director_url || i?.fotoDirectorUrl || '');
   return {
     ...i,
     id: String(i.id),
@@ -581,7 +642,7 @@ export function mapInstitutionFromPhp(i: any) {
     },
     responsavelNome: directorNome,
     responsavelCargo: directorCargo,
-    director: directorNome ? { nome: directorNome, cargo: directorCargo } : i.director,
+    director: directorNome ? { nome: directorNome, cargo: directorCargo, ...(fotoDirectorUrl ? { fotoUrl: fotoDirectorUrl } : {}) } : i.director,
     coordenadores: Array.isArray(i.coordenadores) && i.coordenadores.length > 0
       ? i.coordenadores
       : (directorNome || i.coordenador_ativo_nome
@@ -589,13 +650,23 @@ export function mapInstitutionFromPhp(i: any) {
           : []),
     cursos_ou_servicos: Array.isArray(i.cursos_ou_servicos) ? i.cursos_ou_servicos : [],
     infraestruturas: Array.isArray(i.infraestruturas) ? i.infraestruturas : [],
-    estatisticas: i.estatisticas || { utentes_alunos_qtd: 0, funcionarios_qtd: 0, salas_ou_leitos_qtd: 0 },
+    detalhes_educacao: i.detalhes_educacao || undefined,
+    detalhes_saude: i.detalhes_saude || undefined,
+    foto_fachada_doc_id: toPositiveInt(i.foto_fachada_doc_id),
+    foto_director_doc_id: toPositiveInt(i.foto_director_doc_id),
+    foto_url: fotoFachadaUrl,
+    foto_director_url: fotoDirectorUrl,
+    estatisticas: i.estatisticas || {
+      utentes_alunos_qtd: Number(i?.detalhes_educacao?.total_alunos ?? i?.detalhes_saude?.capacidade_diaria ?? 0),
+      funcionarios_qtd: Number(i?.detalhes_educacao?.total_professores ?? ((i?.detalhes_saude?.total_medicos ?? 0) + (i?.detalhes_saude?.total_enfermeiros ?? 0))),
+      salas_ou_leitos_qtd: Number(i?.detalhes_educacao?.total_salas ?? i?.detalhes_saude?.total_camas ?? 0)
+    },
     contactos: {
       telefone: i.telefone || '',
       email: i.email || '',
       horario_atendimento: i.horario_funcionamento || i.horario_atendimento || ''
     },
-    imagens: Array.isArray(i.imagens) ? i.imagens : [],
+    imagens: Array.isArray(i.imagens) ? i.imagens : (fotoFachadaUrl ? [fotoFachadaUrl] : []),
     status_operacional: mapInstitutionOperationalStatusFromPhp(i.estado_operacional || i.status_operacional),
     approval_status: mapInstitutionApprovalFromPhp(i.estado_aprovacao || i.approval_status)
   };
@@ -903,6 +974,178 @@ export function buildProtocolEditPayload(
     nota: dados?.nota || dados?.resposta_admin || dados?.respostaOficial || undefined,
     visivel_cidadao: dados?.visivel_cidadao !== undefined ? Boolean(dados.visivel_cidadao) : true
   };
+}
+
+export function buildProtocolForwardPayload(dados: any, catalogs?: Pick<PhpCatalogs, 'direcoes'>) {
+  const rawDestino = dados?.direcao_destino_id ?? dados?.destinoId ?? dados?.direcaoDestinoId ?? dados?.destinoNome;
+  const direcaoDestinoId = toPositiveInt(rawDestino)
+    ?? toPositiveInt(findDirectionInCatalog(catalogs?.direcoes || [], rawDestino)?.id)
+    ?? toPositiveInt(findDirectionInCatalog(catalogs?.direcoes || [], dados?.destinoNome)?.id);
+
+  const rawPriority = normalizeTextToken(dados?.prioridade || dados?.urgencia);
+  const prioridade =
+    rawPriority === 'baixa' ? 'baixa'
+    : rawPriority === 'alta' ? 'alta'
+    : rawPriority === 'urgente' ? 'urgente'
+    : 'normal';
+
+  const idNum = toPositiveInt(dados?.protocoloId ?? dados?.id);
+  const numero = (dados?.protocoloCodigo || dados?.numero_protocolo || dados?.protocolo || (!idNum ? String(dados?.protocoloId || '') : '')).toString().trim();
+
+  return {
+    ...(idNum ? { id: idNum } : {}),
+    ...(numero ? { numero_protocolo: numero } : {}),
+    direcao_destino_id: direcaoDestinoId,
+    estado_destino: normalizeTextToken(dados?.destinoId) === 'secretaria_geral' ? 'encaminhado_secretaria_geral' : 'encaminhado',
+    observacao: (dados?.observacao || dados?.nota || '').toString().trim(),
+    prioridade,
+    visivel_cidadao: dados?.visivel_cidadao !== undefined ? Boolean(dados.visivel_cidadao) : true
+  };
+}
+
+export function mapCarrosselSlideFromPhp(row: any) {
+  return {
+    id: String(row.id),
+    image: normalizePortalImageUrl(row.imagem_url || row.image || ''),
+    imagem_doc_id: toPositiveInt(row.imagem_doc_id),
+    tag: row.etiqueta || row.tag || 'Administração Municipal',
+    title: row.titulo || row.title || '',
+    subtitle: row.subtitulo || row.subtitle || '',
+    foco: row.foco_enquadramento || row.foco || 'object-[center_20%]',
+    link_destino: row.link_destino || undefined,
+    ordem: Number(row.ordem ?? 0),
+    ativo: row.ativo !== undefined ? Boolean(row.ativo) : true,
+    dataAtualizacao: row.atualizado_em || row.dataAtualizacao || ''
+  };
+}
+
+export function buildCarrosselSlidePhpPayload(slide: any) {
+  return {
+    ...(toPositiveInt(slide?.id) ? { id: Number(slide.id) } : {}),
+    etiqueta: (slide?.etiqueta ?? slide?.tag ?? 'Administração Municipal').toString().trim(),
+    titulo: (slide?.titulo ?? slide?.title ?? '').toString().trim(),
+    subtitulo: (slide?.subtitulo ?? slide?.subtitle ?? '').toString().trim(),
+    foco_enquadramento: (slide?.foco_enquadramento ?? slide?.foco ?? 'object-[center_20%]').toString().trim(),
+    imagem_doc_id: toPositiveInt(slide?.imagem_doc_id ?? slide?.docId),
+    link_destino: slide?.link_destino ? String(slide.link_destino).trim() : null,
+    ordem: Math.max(0, Number(slide?.ordem ?? 0)),
+    ativo: slide?.ativo !== false
+  };
+}
+
+export function mapGaleriaItemFromPhp(row: any) {
+  const estadoRaw = normalizeTextToken(row?.estado);
+  const status =
+    estadoRaw === 'publicado' ? 'Publicado'
+    : estadoRaw === 'pendente_revisao' ? 'Pendente_Revisao'
+    : 'Pendente_Revisao';
+  return {
+    id: String(row.id),
+    titulo: row.titulo || '',
+    categoria: row.categoria || 'Geral',
+    origem: row.origem_texto || row.origem || 'Galeria Municipal Central',
+    fotoUrl: normalizePortalImageUrl(row.imagem_url || row.fotoUrl || ''),
+    imagem_doc_id: toPositiveInt(row.imagem_doc_id),
+    data: row.data_registo || row.data || '',
+    isDirectUpload: true,
+    status,
+    origemDirecaoId: row.direcao_origem_id ? String(row.direcao_origem_id) : 'geral'
+  };
+}
+
+export function buildGaleriaItemPhpPayload(item: any) {
+  const rawEstado = normalizeTextToken(item?.estado ?? item?.status);
+  const estado =
+    rawEstado === 'publicado' ? 'publicado'
+    : rawEstado === 'rejeitado' ? 'rejeitado'
+    : rawEstado === 'arquivado' ? 'arquivado'
+    : 'pendente_revisao';
+
+  return {
+    ...(toPositiveInt(item?.id) ? { id: Number(item.id) } : {}),
+    titulo: (item?.titulo || '').toString().trim(),
+    categoria: (item?.categoria || 'Geral').toString().trim(),
+    origem_texto: (item?.origem_texto ?? item?.origem ?? 'Galeria Municipal Central').toString().trim(),
+    imagem_doc_id: toPositiveInt(item?.imagem_doc_id ?? item?.docId),
+    direcao_origem_id: toPositiveInt(item?.direcao_origem_id ?? item?.origemDirecaoId),
+    data_registo: normalizeEventDateToSql(item?.data_registo || item?.data) || new Date().toISOString().slice(0, 10),
+    estado
+  };
+}
+
+export function mapFaqFromPhp(row: any) {
+  return {
+    id: String(row.id),
+    question: row.pergunta || row.question || '',
+    answer: row.resposta || row.answer || '',
+    category: row.categoria || row.category || 'Geral',
+    direcao_id: toPositiveInt(row.direcao_id),
+    ordem: Number(row.ordem ?? 0),
+    status: normalizeTextToken(row.estado) === 'rascunho' ? 'Rascunho' : 'Publicado'
+  };
+}
+
+export function buildFaqPhpPayload(faq: any) {
+  const estadoRaw = normalizeTextToken(faq?.estado ?? faq?.status);
+  return {
+    ...(toPositiveInt(faq?.id) ? { id: Number(faq.id) } : {}),
+    pergunta: (faq?.pergunta ?? faq?.question ?? '').toString().trim(),
+    resposta: (faq?.resposta ?? faq?.answer ?? '').toString().trim(),
+    categoria: (faq?.categoria ?? faq?.category ?? 'Geral').toString().trim(),
+    direcao_id: toPositiveInt(faq?.direcao_id),
+    ordem: Math.max(0, Number(faq?.ordem ?? 0)),
+    estado: estadoRaw === 'rascunho' ? 'rascunho' : 'publicado'
+  };
+}
+
+let cachedPhpEstatisticas: Record<string, any> | null = null;
+
+export function setCachedPhpEstatisticas(stats: Record<string, any> | null): void {
+  cachedPhpEstatisticas = stats && typeof stats === 'object' ? stats : null;
+}
+
+export function getCachedPhpEstatisticas(): Record<string, any> | null {
+  return cachedPhpEstatisticas;
+}
+
+export function mapPhpEstatisticasToCards(
+  stats: Record<string, any> | null | undefined,
+  labels?: {
+    labelEscolas?: string;
+    labelHospitais?: string;
+    labelMercados?: string;
+    labelServicos?: string;
+    labelProjetos?: string;
+  }
+) {
+  const s = stats || {};
+  return [
+    {
+      count: String(Number(s.total_escolas ?? 0)),
+      label: labels?.labelEscolas || 'Escolas Catalogadas',
+      iconName: 'GraduationCap'
+    },
+    {
+      count: String(Number(s.total_saude ?? 0)),
+      label: labels?.labelHospitais || 'Unidades de Saúde',
+      iconName: 'HeartPulse'
+    },
+    {
+      count: String(Number(s.total_cadastramentos ?? 0)),
+      label: labels?.labelMercados || 'Mercados & Comércio',
+      iconName: 'Store'
+    },
+    {
+      count: String(Number(s.total_protocolos ?? 0)),
+      label: labels?.labelServicos || 'Protocolos Ativos',
+      iconName: 'FileCheck'
+    },
+    {
+      count: String(Number(s.total_instituicoes ?? 0)),
+      label: labels?.labelProjetos || 'Instituições Ativas',
+      iconName: 'Hammer'
+    }
+  ];
 }
 
 export function normalizePortalImageUrl(rawUrl?: string | null): string {

@@ -1,6 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { HelpCircle, Plus, Edit3, Trash2, CheckCircle2, Tag, Search, Eye, X } from 'lucide-react';
 import { getStoredFaqs, saveFaqsList, StoredFAQItem } from '../../data/municipalStore';
+import { isPhpModuleEnabled } from '../../services/phpApiClient';
+import {
+  apiListarFaqsPhp,
+  apiSalvarFaqPhp,
+  apiEliminarFaqPhp
+} from '../../services/apiConfig';
+import { mapFaqFromPhp } from '../../services/phpContracts';
 
 interface AdminFAQProps {
   onShowFeedback: (msg: string) => void;
@@ -19,17 +26,30 @@ export const AdminFAQ: React.FC<AdminFAQProps> = ({ onShowFeedback, userRole }) 
   const [answer, setAnswer] = useState('');
   const [category, setCategory] = useState('Atendimento & Documentos');
 
-  const loadFaqs = () => {
+  const loadFaqs = async () => {
+    if (isPhpModuleEnabled('faqs')) {
+      try {
+        const res = await apiListarFaqsPhp();
+        const mapped = Array.isArray(res?.data) ? res.data.map(mapFaqFromPhp) as StoredFAQItem[] : [];
+        setFaqList(mapped);
+        return;
+      } catch (err) {
+        console.warn('Erro ao carregar FAQs do servidor PHP:', err);
+      }
+    }
     setFaqList(getStoredFaqs());
   };
 
   useEffect(() => {
-    loadFaqs();
-    window.addEventListener('municipal_faqs_changed', loadFaqs);
-    window.addEventListener('municipal_data_changed', loadFaqs);
+    void loadFaqs();
+    const handleRefresh = () => {
+      void loadFaqs();
+    };
+    window.addEventListener('municipal_faqs_changed', handleRefresh);
+    window.addEventListener('municipal_data_changed', handleRefresh);
     return () => {
-      window.removeEventListener('municipal_faqs_changed', loadFaqs);
-      window.removeEventListener('municipal_data_changed', loadFaqs);
+      window.removeEventListener('municipal_faqs_changed', handleRefresh);
+      window.removeEventListener('municipal_data_changed', handleRefresh);
     };
   }, []);
 
@@ -49,7 +69,7 @@ export const AdminFAQ: React.FC<AdminFAQProps> = ({ onShowFeedback, userRole }) 
     setShowModal(true);
   };
 
-  const handleSaveFaq = (e: React.FormEvent) => {
+  const handleSaveFaq = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (userRole === 'visualizador') {
@@ -59,6 +79,28 @@ export const AdminFAQ: React.FC<AdminFAQProps> = ({ onShowFeedback, userRole }) 
 
     if (!question.trim() || !answer.trim()) {
       alert('Por favor preencha a pergunta e a resposta.');
+      return;
+    }
+
+    if (isPhpModuleEnabled('faqs')) {
+      try {
+        await apiSalvarFaqPhp({
+          ...(editingId && /^\d+$/.test(String(editingId)) ? { id: Number(editingId) } : {}),
+          question: question.trim(),
+          answer: answer.trim(),
+          category,
+          status: 'Publicado'
+        });
+        await loadFaqs();
+        window.dispatchEvent(new Event('municipal_faqs_changed'));
+        onShowFeedback(editingId ? 'Pergunta Frequente atualizada!' : 'Nova Pergunta Frequente publicada no Portal Público!');
+        setQuestion('');
+        setAnswer('');
+        setEditingId(null);
+        setShowModal(false);
+      } catch (err: any) {
+        onShowFeedback(err?.message || 'Erro ao guardar pergunta frequente no servidor PHP.');
+      }
       return;
     }
 
@@ -94,13 +136,24 @@ export const AdminFAQ: React.FC<AdminFAQProps> = ({ onShowFeedback, userRole }) 
     setShowModal(false);
   };
 
-  const handleDeleteFaq = (id: string) => {
+  const handleDeleteFaq = async (id: string) => {
     if (userRole === 'visualizador') {
       onShowFeedback('Ação Bloqueada: O perfil Visualizador não pode eliminar FAQs.');
       return;
     }
 
     if (confirm('Tem a certeza que deseja eliminar esta pergunta frequente? Ela deixará de aparecer no Portal Público.')) {
+      if (isPhpModuleEnabled('faqs')) {
+        try {
+          await apiEliminarFaqPhp(id);
+          await loadFaqs();
+          window.dispatchEvent(new Event('municipal_faqs_changed'));
+          onShowFeedback('Pergunta eliminada com sucesso.');
+        } catch (err: any) {
+          onShowFeedback(err?.message || 'Erro ao eliminar pergunta no servidor PHP.');
+        }
+        return;
+      }
       const updated = faqList.filter(f => f.id !== id);
       saveFaqsList(updated);
       onShowFeedback('Pergunta eliminada com sucesso.');

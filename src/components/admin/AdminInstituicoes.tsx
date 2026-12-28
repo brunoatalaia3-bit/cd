@@ -20,7 +20,7 @@ import { usePagination } from '../../hooks/usePagination';
 import { PaginationControls } from '../common/PaginationControls';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../../firebase/config';
-import { isPhpBackendActive } from '../../services/phpApiClient';
+import { isPhpModuleEnabled } from '../../services/phpApiClient';
 
 /*
  =========================================================================
@@ -197,7 +197,7 @@ export const AdminInstituicoes: React.FC<AdminInstituicoesProps> = ({
     loadInstituicoes();
 
     let unsub = () => {};
-    if (!isPhpBackendActive()) {
+    if (!isPhpModuleEnabled('instituicoes')) {
       try {
         unsub = onSnapshot(collection(db, 'instituicoes'), (snapshot) => {
           if (!snapshot.empty) {

@@ -24,7 +24,7 @@ import {
 } from '../../data/municipalStore';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../../firebase/config';
-import { isPhpBackendActive } from '../../services/phpApiClient';
+import { isPhpModuleEnabled } from '../../services/phpApiClient';
 import { LISTA_DIRECOES_MUNICIPAIS, getDestinatariosPermitidosEnvio, matchesProtocolToDirecao, isMatchingDirecaoId, normalizeDirecaoId } from '../../utils/rbac';
 import { usePagination } from '../../hooks/usePagination';
 import { PaginationControls } from '../common/PaginationControls';
@@ -233,21 +233,25 @@ export const AdminComunicacoesSMS: React.FC<AdminComunicacoesSMSProps> = ({
     markAllSmsAsRead();
     loadData();
 
-    // Sincronização remota inicial com o Firestore (apenas quando modo PHP está desativado)
-    if (!isPhpBackendActive()) {
+    const usePhpComunicados = isPhpModuleEnabled('comunicados');
+    const usePhpProtocolos = isPhpModuleEnabled('protocolos');
+
+    // Sincronização remota inicial com o Firestore (apenas quando modo PHP do módulo está desativado)
+    if (!usePhpComunicados) {
       sincronizarComunicadosComFirestore().then(coms => {
         setComunicados(coms);
       }).catch(() => {});
-
+    }
+    if (!usePhpProtocolos) {
       sincronizarProtocolosComFirestore().then(prots => {
         setCitizenProtocols(prots);
       }).catch(() => {});
     }
 
-    // Escuta em tempo real do Cloud Firestore (desativada quando backend PHP está ativo)
+    // Escuta em tempo real do Cloud Firestore (desativada quando backend PHP do módulo está ativo)
     let unsubComunicados = () => {};
     let unsubProtocolos = () => {};
-    if (!isPhpBackendActive()) {
+    if (!usePhpComunicados) {
       try {
         unsubComunicados = onSnapshot(collection(db, 'comunicados_institucionais'), (snapshot) => {
           if (snapshot.empty) {
@@ -260,6 +264,9 @@ export const AdminComunicacoesSMS: React.FC<AdminComunicacoesSMSProps> = ({
           }
         }, (err) => console.warn('Erro ao escutar comunicados em tempo real:', err));
       } catch {}
+    }
+
+    if (!usePhpProtocolos) {
 
       try {
         unsubProtocolos = onSnapshot(collection(db, 'protocolos'), (snapshot) => {

@@ -16,6 +16,9 @@ import {
   INITIAL_HERO_SLIDES 
 } from '../data/municipalStore';
 import { fsSubscreverHeroSlides } from '../services/firestoreService';
+import { isPhpModuleEnabled } from '../services/phpApiClient';
+import { apiListarCarrosselPhp } from '../services/apiConfig';
+import { mapCarrosselSlideFromPhp } from '../services/phpContracts';
 import { SafeImage } from './common/SafeImage';
 
 export const AdminHeroSlider: React.FC = () => {
@@ -35,8 +38,22 @@ export const AdminHeroSlider: React.FC = () => {
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const AUTOPLAY_INTERVAL = 5500; // 5.5s per slide
 
-  // Load slides from central municipal store
-  const loadSlides = useCallback(() => {
+  // Load slides from PHP API (when enabled) or central municipal store
+  const loadSlides = useCallback(async () => {
+    if (isPhpModuleEnabled('carrossel')) {
+      try {
+        const res = await apiListarCarrosselPhp(true);
+        const mapped = Array.isArray(res?.data)
+          ? res.data.map(mapCarrosselSlideFromPhp).filter(s => s.ativo !== false && Boolean(s.image))
+          : [];
+        if (mapped.length > 0) {
+          setSlides(mapped as AdminHeroSlide[]);
+          return;
+        }
+      } catch (err) {
+        console.warn('Falha ao carregar carrossel da API PHP, usando fallback local:', err);
+      }
+    }
     try {
       const stored = getStoredHeroSlides();
       const active = stored.filter(s => s.ativo !== false);
@@ -51,21 +68,26 @@ export const AdminHeroSlider: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    loadSlides();
-    window.addEventListener('cacuaco_hero_slides_changed', loadSlides);
+    void loadSlides();
+    const handleRefresh = () => {
+      void loadSlides();
+    };
+    window.addEventListener('cacuaco_hero_slides_changed', handleRefresh);
 
-    // Subscrição em tempo real ao Firestore
-    const unsub = fsSubscreverHeroSlides((firestoreSlides) => {
-      if (firestoreSlides && Array.isArray(firestoreSlides) && firestoreSlides.length > 0) {
-        const active = firestoreSlides.filter((s: any) => s.ativo !== false);
-        if (active.length > 0) {
-          setSlides(active as any);
-        }
-      }
-    });
+    // Subscrição em tempo real ao Firestore (desativada quando módulo carrossel está em PHP)
+    const unsub = isPhpModuleEnabled('carrossel')
+      ? () => {}
+      : fsSubscreverHeroSlides((firestoreSlides) => {
+          if (firestoreSlides && Array.isArray(firestoreSlides) && firestoreSlides.length > 0) {
+            const active = firestoreSlides.filter((s: any) => s.ativo !== false);
+            if (active.length > 0) {
+              setSlides(active as any);
+            }
+          }
+        });
 
     return () => {
-      window.removeEventListener('cacuaco_hero_slides_changed', loadSlides);
+      window.removeEventListener('cacuaco_hero_slides_changed', handleRefresh);
       unsub();
     };
   }, [loadSlides]);

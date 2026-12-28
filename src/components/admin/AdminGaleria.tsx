@@ -11,7 +11,15 @@ import {
   CentralGalleryItem 
 } from '../../data/municipalStore';
 import { uploadImagemOtimizada } from '../../utils/imageOptimizer';
-import { apiUploadImagem } from '../../services/apiConfig';
+import { isPhpModuleEnabled } from '../../services/phpApiClient';
+import {
+  apiUploadImagem,
+  apiListarGaleriaPhp,
+  apiCriarGaleriaPhp,
+  apiEditarGaleriaPhp,
+  apiEliminarGaleriaPhp
+} from '../../services/apiConfig';
+import { mapGaleriaItemFromPhp } from '../../services/phpContracts';
 import { ImageDropzoneUploader } from '../common/ImageDropzoneUploader';
 
 interface AdminGaleriaProps {
@@ -46,28 +54,46 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
   const [novaFotoOrigem, setNovaFotoOrigem] = useState(currentUser?.areaSetorial || 'Direção Municipal');
   const [novaFotoCategoria, setNovaFotoCategoria] = useState<'Administração & Governo' | 'Escolas & Educação' | 'Saúde & Hospitais' | 'Notícias' | 'Eventos' | 'Geral'>('Geral');
   const [novaFotoUrl, setNovaFotoUrl] = useState('');
+  const [novaFotoDocId, setNovaFotoDocId] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const loadGallery = () => {
-    setItems(getAggregatedGallery());
+  const loadGallery = async () => {
+    const baseAggregated = getAggregatedGallery();
+    if (isPhpModuleEnabled('galeria')) {
+      try {
+        const res = await apiListarGaleriaPhp();
+        const mappedPhp = Array.isArray(res?.data) ? res.data.map(mapGaleriaItemFromPhp) as CentralGalleryItem[] : [];
+        setDirectItems(mappedPhp);
+        const nonDirectAggregated = baseAggregated.filter(a => !a.isDirectUpload);
+        const publicPhp = mappedPhp.filter(m => m.status === 'Publicado');
+        setItems([...publicPhp, ...nonDirectAggregated]);
+        return;
+      } catch (err) {
+        console.warn('Erro ao carregar galeria do servidor PHP:', err);
+      }
+    }
+    setItems(baseAggregated);
     setDirectItems(getStoredDirectGallery());
   };
 
   useEffect(() => {
-    loadGallery();
-    window.addEventListener('municipal_gallery_changed', loadGallery);
-    window.addEventListener('municipal_news_changed', loadGallery);
-    window.addEventListener('municipal_events_changed', loadGallery);
-    window.addEventListener('municipal_data_changed', loadGallery);
+    void loadGallery();
+    const handleRefresh = () => {
+      void loadGallery();
+    };
+    window.addEventListener('municipal_gallery_changed', handleRefresh);
+    window.addEventListener('municipal_news_changed', handleRefresh);
+    window.addEventListener('municipal_events_changed', handleRefresh);
+    window.addEventListener('municipal_data_changed', handleRefresh);
     return () => {
-      window.removeEventListener('municipal_gallery_changed', loadGallery);
-      window.removeEventListener('municipal_news_changed', loadGallery);
-      window.removeEventListener('municipal_events_changed', loadGallery);
-      window.removeEventListener('municipal_data_changed', loadGallery);
+      window.removeEventListener('municipal_gallery_changed', handleRefresh);
+      window.removeEventListener('municipal_news_changed', handleRefresh);
+      window.removeEventListener('municipal_events_changed', handleRefresh);
+      window.removeEventListener('municipal_data_changed', handleRefresh);
     };
   }, []);
 
-  // Upload direto do ficheiro para /upload.php no InfinityFree
+  // Upload direto do ficheiro para /upload.php no servidor PHP
   const handleFileUpload = async (file: File) => {
     if (!file.type.startsWith('image/')) {
       alert('Por favor selecione um ficheiro de imagem válido (JPG, PNG, WebP).');
@@ -77,12 +103,14 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
     try {
       const res = await apiUploadImagem(file, 'galeria');
       setNovaFotoUrl(res.url);
-      onShowFeedback(`Fotografia carregada com sucesso no servidor PHP (/upload.php)!`);
+      if (res.docId) setNovaFotoDocId(res.docId);
+      onShowFeedback(`Fotografia carregada com sucesso no servidor PHP!`);
     } catch (err) {
       console.warn('Falha no upload direto, utilizando compressão otimizada:', err);
       try {
         const res = await uploadImagemOtimizada(file, 'geral', 1200, 800);
         setNovaFotoUrl(res.url);
+        if (res.docId) setNovaFotoDocId(res.docId);
         onShowFeedback(`Fotografia otimizada em WebP (${res.reducaoPercentual}% menor)!`);
       } catch (e) {
         console.error(e);
@@ -91,7 +119,7 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
     }
   };
 
-  const handleSavePhoto = (e: React.FormEvent) => {
+  const handleSavePhoto = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!novaFotoTitulo.trim() || !novaFotoUrl.trim()) {
       alert('Por favor preencha o título e selecione ou insira a URL da fotografia.');
@@ -100,6 +128,37 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
 
     if (isVisualizador) {
       onShowFeedback('Ação Bloqueada: Perfis de visualização não têm permissão para submeter fotografias.');
+      return;
+    }
+
+    if (isPhpModuleEnabled('galeria')) {
+      if (!novaFotoDocId) {
+        onShowFeedback('Carregue a fotografia pelo seletor acima para associar o documento oficial no servidor PHP.');
+        return;
+      }
+      try {
+        const res = await apiCriarGaleriaPhp({
+          titulo: novaFotoTitulo.trim(),
+          categoria: novaFotoCategoria,
+          origem: novaFotoOrigem.trim() || (currentUser?.areaSetorial || 'Galeria Municipal Central'),
+          imagem_doc_id: novaFotoDocId,
+          direcao_origem_id: currentUser?.direcaoId,
+          status: isContentManager ? 'Publicado' : 'Pendente_Revisao'
+        });
+        await loadGallery();
+        window.dispatchEvent(new Event('municipal_gallery_changed'));
+        onShowFeedback(
+          res?.data?.estado === 'publicado' || isContentManager
+            ? 'Fotografia publicada na Galeria Oficial do Portal pelo Administrador da Plataforma Digital!'
+            : 'Fotografia encaminhada ao Administrador da Plataforma Digital para moderação.'
+        );
+        setNovaFotoTitulo('');
+        setNovaFotoUrl('');
+        setNovaFotoDocId(null);
+        setShowAddModal(false);
+      } catch (err: any) {
+        onShowFeedback(err?.message || 'Erro ao gravar fotografia na galeria do servidor PHP.');
+      }
       return;
     }
 
@@ -128,12 +187,26 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
 
     setNovaFotoTitulo('');
     setNovaFotoUrl('');
+    setNovaFotoDocId(null);
     setShowAddModal(false);
   };
 
-  const handleApprovePendingPhoto = (id: string) => {
+  const handleApprovePendingPhoto = async (id: string) => {
     if (!isContentManager) {
       onShowFeedback('Ação Bloqueada: Apenas o Administrador da Plataforma Digital pode aprovar fotografias para publicação oficial.');
+      return;
+    }
+    if (isPhpModuleEnabled('galeria')) {
+      const target = directItems.find(p => p.id === id);
+      if (!target) return;
+      try {
+        await apiEditarGaleriaPhp({ ...target, id, status: 'Publicado' });
+        await loadGallery();
+        window.dispatchEvent(new Event('municipal_gallery_changed'));
+        onShowFeedback('Fotografia aprovada e publicada na Galeria Oficial!');
+      } catch (err: any) {
+        onShowFeedback(err?.message || 'Erro ao aprovar fotografia no servidor PHP.');
+      }
       return;
     }
     const currentDirect = getStoredDirectGallery();
@@ -142,12 +215,23 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
     onShowFeedback('Fotografia aprovada e publicada na Galeria Oficial!');
   };
 
-  const handleRejectPendingPhoto = (id: string) => {
+  const handleRejectPendingPhoto = async (id: string) => {
     if (!isContentManager) {
       onShowFeedback('Ação Bloqueada: Apenas o Administrador da Plataforma Digital pode moderar fotografias.');
       return;
     }
     if (confirm('Deseja rejeitar e remover esta proposta de fotografia?')) {
+      if (isPhpModuleEnabled('galeria')) {
+        try {
+          await apiEliminarGaleriaPhp(id);
+          await loadGallery();
+          window.dispatchEvent(new Event('municipal_gallery_changed'));
+          onShowFeedback('Proposta de fotografia rejeitada.');
+        } catch (err: any) {
+          onShowFeedback(err?.message || 'Erro ao rejeitar fotografia no servidor PHP.');
+        }
+        return;
+      }
       const currentDirect = getStoredDirectGallery();
       const updated = currentDirect.filter(p => p.id !== id);
       saveStoredDirectGallery(updated);
@@ -155,13 +239,24 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
     }
   };
 
-  const handleDeleteDirectPhoto = (id: string) => {
+  const handleDeleteDirectPhoto = async (id: string) => {
     if (!isContentManager) {
       onShowFeedback('Ação Bloqueada: Apenas o Administrador da Plataforma Digital pode remover imagens da galeria oficial.');
       return;
     }
 
     if (confirm('Tem a certeza que deseja eliminar esta fotografia da Galeria Central?')) {
+      if (isPhpModuleEnabled('galeria')) {
+        try {
+          await apiEliminarGaleriaPhp(id);
+          await loadGallery();
+          window.dispatchEvent(new Event('municipal_gallery_changed'));
+          onShowFeedback('Fotografia removida com sucesso!');
+        } catch (err: any) {
+          onShowFeedback(err?.message || 'Erro ao remover fotografia no servidor PHP.');
+        }
+        return;
+      }
       const currentDirect = getStoredDirectGallery();
       const updated = currentDirect.filter(p => p.id !== id);
       saveStoredDirectGallery(updated);
@@ -317,6 +412,7 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
               onClick={() => {
                 setNovaFotoTitulo('');
                 setNovaFotoUrl('');
+                setNovaFotoDocId(null);
                 setNovaFotoOrigem('Galeria Municipal Central');
                 setShowAddModal(true);
               }}
@@ -335,6 +431,7 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
               onClick={() => {
                 setNovaFotoTitulo('');
                 setNovaFotoUrl('');
+                setNovaFotoDocId(null);
                 setNovaFotoOrigem(currentUser?.areaSetorial || 'Direção Municipal');
                 setShowAddModal(true);
               }}
@@ -530,8 +627,14 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
                   preset="galeria"
                   value={novaFotoUrl}
                   aspectRatio="video"
-                  onChange={(caminho, previewUrl) => setNovaFotoUrl(previewUrl || caminho)}
-                  onRemove={() => setNovaFotoUrl('')}
+                  onChange={(caminho, previewUrl, stats) => {
+                    setNovaFotoUrl(previewUrl || caminho);
+                    if (stats?.docId) setNovaFotoDocId(stats.docId);
+                  }}
+                  onRemove={() => {
+                    setNovaFotoUrl('');
+                    setNovaFotoDocId(null);
+                  }}
                   helpText="O sistema converte automaticamente para WebP 1600×1060 em alta fidelidade."
                 />
 

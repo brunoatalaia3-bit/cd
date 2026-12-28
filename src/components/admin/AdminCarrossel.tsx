@@ -28,6 +28,13 @@ import {
   INITIAL_HERO_SLIDES 
 } from '../../data/municipalStore';
 import { uploadImagemOtimizada, sanitizarUrlImagem } from '../../utils/imageOptimizer';
+import { isPhpModuleEnabled } from '../../services/phpApiClient';
+import {
+  apiListarCarrosselPhp,
+  apiSalvarSlideCarrosselPhp,
+  apiEliminarSlideCarrosselPhp
+} from '../../services/apiConfig';
+import { mapCarrosselSlideFromPhp } from '../../services/phpContracts';
 import { ImageDropzoneUploader } from '../common/ImageDropzoneUploader';
 
 interface AdminCarrosselProps {
@@ -59,6 +66,7 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
 
   // Form states
   const [formImage, setFormImage] = useState('');
+  const [formDocId, setFormDocId] = useState<number | null>(null);
   const [formTag, setFormTag] = useState('');
   const [formTitle, setFormTitle] = useState('');
   const [formSubtitle, setFormSubtitle] = useState('');
@@ -66,15 +74,28 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
   const [formAtivo, setFormAtivo] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const loadSlides = () => {
+  const loadSlides = async () => {
+    if (isPhpModuleEnabled('carrossel')) {
+      try {
+        const res = await apiListarCarrosselPhp(false);
+        const mapped = Array.isArray(res?.data) ? res.data.map(mapCarrosselSlideFromPhp) : [];
+        setSlides(mapped as AdminHeroSlide[]);
+        return;
+      } catch (err) {
+        console.warn('Erro ao carregar carrossel do servidor PHP:', err);
+      }
+    }
     setSlides(getStoredHeroSlides());
   };
 
   useEffect(() => {
-    loadSlides();
-    window.addEventListener('cacuaco_hero_slides_changed', loadSlides);
+    void loadSlides();
+    const handleRefresh = () => {
+      void loadSlides();
+    };
+    window.addEventListener('cacuaco_hero_slides_changed', handleRefresh);
     return () => {
-      window.removeEventListener('cacuaco_hero_slides_changed', loadSlides);
+      window.removeEventListener('cacuaco_hero_slides_changed', handleRefresh);
     };
   }, []);
 
@@ -88,6 +109,7 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
     try {
       const res = await uploadImagemOtimizada(file, 'banner', 1100, 560);
       setFormImage(res.url);
+      if (res.docId) setFormDocId(res.docId);
       onShowFeedback(`Fotografia otimizada em WebP (${res.reducaoPercentual}% menor)!`);
     } catch (err) {
       console.error(err);
@@ -98,6 +120,7 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
   const handleOpenAddModal = () => {
     setEditingSlide(null);
     setFormImage('/IMG-20260703-WA0032.jpg');
+    setFormDocId(null);
     setFormTag('Administração Municipal');
     setFormTitle('');
     setFormSubtitle('');
@@ -109,6 +132,7 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
   const handleOpenEditModal = (slide: AdminHeroSlide) => {
     setEditingSlide(slide);
     setFormImage(slide.image);
+    setFormDocId((slide as any).imagem_doc_id ?? null);
     setFormTag(slide.tag);
     setFormTitle(slide.title);
     setFormSubtitle(slide.subtitle);
@@ -117,7 +141,7 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
     setShowModal(true);
   };
 
-  const handleSaveSlide = (e: React.FormEvent) => {
+  const handleSaveSlide = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formImage.trim() || !formTitle.trim()) {
       alert('Por favor forneça uma fotografia e o título principal.');
@@ -126,6 +150,33 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
 
     if (!isAuthorized) {
       onShowFeedback('Ação Bloqueada: Apenas o Administrador da Plataforma Digital pode adicionar ou editar fotografias no carrossel.');
+      return;
+    }
+
+    if (isPhpModuleEnabled('carrossel')) {
+      if (!formDocId) {
+        onShowFeedback('Selecione ou carregue uma fotografia pelo uploader para associar o documento oficial no servidor PHP.');
+        return;
+      }
+      try {
+        await apiSalvarSlideCarrosselPhp({
+          ...(editingSlide?.id && /^\d+$/.test(String(editingSlide.id)) ? { id: Number(editingSlide.id) } : {}),
+          tag: formTag.trim() || 'Administração Municipal',
+          title: formTitle.trim().toUpperCase(),
+          subtitle: formSubtitle.trim(),
+          foco: formFoco,
+          imagem_doc_id: formDocId,
+          ordem: editingSlide ? editingSlide.ordem : (slides.length + 1),
+          ativo: formAtivo
+        });
+        await loadSlides();
+        window.dispatchEvent(new Event('cacuaco_hero_slides_changed'));
+        onShowFeedback(editingSlide ? 'Fotografia retificada no Carrossel do Início!' : 'Nova fotografia adicionada ao Carrossel do Início!');
+        setShowModal(false);
+        setEditingSlide(null);
+      } catch (err: any) {
+        onShowFeedback(err?.message || 'Erro ao guardar fotografia do carrossel no servidor PHP.');
+      }
       return;
     }
 
@@ -172,9 +223,25 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
     setEditingSlide(null);
   };
 
-  const handleToggleAtivo = (slideId: string) => {
+  const handleToggleAtivo = async (slideId: string) => {
     if (!isAuthorized) {
       onShowFeedback('Ação restrita ao Administrador da Plataforma Digital.');
+      return;
+    }
+    if (isPhpModuleEnabled('carrossel')) {
+      const target = slides.find(s => s.id === slideId);
+      if (!target) return;
+      try {
+        await apiSalvarSlideCarrosselPhp({
+          ...target,
+          ativo: target.ativo === false
+        });
+        await loadSlides();
+        window.dispatchEvent(new Event('cacuaco_hero_slides_changed'));
+        onShowFeedback('Estado da fotografia atualizado no carrossel!');
+      } catch (err: any) {
+        onShowFeedback(err?.message || 'Erro ao atualizar estado no servidor PHP.');
+      }
       return;
     }
     const updated = slides.map(s => {
@@ -187,7 +254,7 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
     onShowFeedback('Estado da fotografia atualizado no carrossel!');
   };
 
-  const handleDeleteSlide = (slideId: string) => {
+  const handleDeleteSlide = async (slideId: string) => {
     if (!isAuthorized) {
       onShowFeedback('Ação restrita ao Administrador da Plataforma Digital.');
       return;
@@ -197,6 +264,17 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
       return;
     }
     if (confirm('Tem a certeza de que deseja remover esta fotografia do Carrossel do Início?')) {
+      if (isPhpModuleEnabled('carrossel')) {
+        try {
+          await apiEliminarSlideCarrosselPhp(slideId);
+          await loadSlides();
+          window.dispatchEvent(new Event('cacuaco_hero_slides_changed'));
+          onShowFeedback('Fotografia removida do carrossel.');
+        } catch (err: any) {
+          onShowFeedback(err?.message || 'Erro ao remover fotografia no servidor PHP.');
+        }
+        return;
+      }
       const updated = slides.filter(s => s.id !== slideId);
       // Re-index ordem
       const reindexed = updated.map((s, idx) => ({ ...s, ordem: idx + 1 }));
@@ -205,7 +283,7 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
     }
   };
 
-  const handleMoveOrder = (index: number, direction: 'up' | 'down') => {
+  const handleMoveOrder = async (index: number, direction: 'up' | 'down') => {
     if (!isAuthorized) return;
     const targetIndex = direction === 'up' ? index - 1 : index + 1;
     if (targetIndex < 0 || targetIndex >= slides.length) return;
@@ -216,6 +294,20 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
     newSlides[targetIndex] = temp;
 
     const reindexed = newSlides.map((s, idx) => ({ ...s, ordem: idx + 1 }));
+    if (isPhpModuleEnabled('carrossel')) {
+      try {
+        await Promise.all([
+          apiSalvarSlideCarrosselPhp(reindexed[index]),
+          apiSalvarSlideCarrosselPhp(reindexed[targetIndex])
+        ]);
+        await loadSlides();
+        window.dispatchEvent(new Event('cacuaco_hero_slides_changed'));
+        onShowFeedback('Ordem das fotografias atualizada!');
+      } catch (err: any) {
+        onShowFeedback(err?.message || 'Erro ao reordenar carrossel no servidor PHP.');
+      }
+      return;
+    }
     saveStoredHeroSlides(reindexed);
     onShowFeedback('Ordem das fotografias atualizada!');
   };
@@ -223,6 +315,10 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
   const handleResetDefaults = () => {
     if (!isAuthorized) {
       onShowFeedback('Ação Bloqueada: Apenas o Administrador da Plataforma Digital pode alterar ou restaurar fotografias do carrossel.');
+      return;
+    }
+    if (isPhpModuleEnabled('carrossel')) {
+      onShowFeedback('Em modo PHP/MySQL, gira e edite as fotografias diretamente na lista do carrossel.');
       return;
     }
     if (confirm('Deseja restaurar as 6 fotografias oficiais padrão da Administração no carrossel?')) {
@@ -505,11 +601,17 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
                     onChange={(caminho, previewUrl, stats) => {
                       const finalUrl = sanitizarUrlImagem(previewUrl || caminho, '/IMG-20260703-WA0032.jpg');
                       setFormImage(finalUrl);
+                      if (stats?.docId) {
+                        setFormDocId(stats.docId);
+                      }
                       if (stats) {
                         onShowFeedback(`Banner otimizado em WebP (${stats.reducaoPercentual}% menor)!`);
                       }
                     }}
-                    onRemove={() => setFormImage('/IMG-20260703-WA0032.jpg')}
+                    onRemove={() => {
+                      setFormImage('/IMG-20260703-WA0032.jpg');
+                      setFormDocId(null);
+                    }}
                     helpText="Otimização automática para 1920×900 WebP de alta velocidade com compressão inteligente."
                     required
                   />

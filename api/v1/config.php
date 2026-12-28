@@ -41,6 +41,10 @@ define('DB_PASS', apiEnv('DB_PASS'));
 define('DB_CHARSET', 'utf8mb4');
 
 define('SESSION_TTL_HOURS', max(1, (int)apiEnv('SESSION_TTL_HOURS', '12')));
+define('SESSION_COOKIE_NAME', apiEnv('SESSION_COOKIE_NAME', 'cacuaco_session'));
+define('CSRF_COOKIE_NAME', apiEnv('CSRF_COOKIE_NAME', 'cacuaco_csrf'));
+define('SESSION_COOKIE_DOMAIN', apiEnv('SESSION_COOKIE_DOMAIN', ''));
+define('SESSION_COOKIE_SAMESITE', apiEnv('SESSION_COOKIE_SAMESITE', 'Lax'));
 define('UPLOAD_PUBLIC_DIR', apiEnv('UPLOAD_PUBLIC_DIR', dirname(__DIR__, 2) . '/uploads'));
 define('UPLOAD_PRIVATE_DIR', apiEnv('UPLOAD_PRIVATE_DIR', dirname(__DIR__, 2) . '/storage/private'));
 define('UPLOAD_MAX_PDF_BYTES', 10 * 1024 * 1024);   // 10 MB
@@ -51,7 +55,43 @@ ini_set('display_errors', '0');
 ini_set('log_errors', '1');
 error_reporting(E_ALL);
 
-// Cabeçalhos de segurança e CORS restrito (sem wildcard '*' em APIs autenticadas)
+function isHttpsRequest(): bool
+{
+    if (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off') {
+        return true;
+    }
+    if ((string)($_SERVER['SERVER_PORT'] ?? '') === '443') {
+        return true;
+    }
+    $fwdProto = strtolower(trim((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')));
+    if ($fwdProto === 'https') {
+        return true;
+    }
+    $fwdSsl = strtolower(trim((string)($_SERVER['HTTP_X_FORWARDED_SSL'] ?? '')));
+    return $fwdSsl === 'on';
+}
+
+function isOriginAllowed(string $origin): bool
+{
+    if ($origin === '') {
+        return false;
+    }
+    $allowedRaw = apiEnv('CORS_ALLOWED_ORIGINS');
+    $allowed = array_filter(array_map('trim', explode(',', $allowedRaw)));
+    if (in_array($origin, $allowed, true)) {
+        return true;
+    }
+    $host = $_SERVER['HTTP_HOST'] ?? '';
+    if ($host === '') {
+        return false;
+    }
+    $originHost = parse_url($origin, PHP_URL_HOST) ?: '';
+    $originPort = parse_url($origin, PHP_URL_PORT);
+    $originHostPort = $originPort ? "{$originHost}:{$originPort}" : $originHost;
+    return strcasecmp($originHostPort, $host) === 0 || strcasecmp($originHost, $host) === 0;
+}
+
+// Cabeçalhos de segurança e CORS restrito com suporte a credentials (sem wildcard '*')
 function applyApiHeaders(): void
 {
     if (php_sapi_name() === 'cli') {
@@ -64,24 +104,13 @@ function applyApiHeaders(): void
     header('Cache-Control: no-store');
 
     $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-    $allowedRaw = apiEnv('CORS_ALLOWED_ORIGINS');
-    $allowed = array_filter(array_map('trim', explode(',', $allowedRaw)));
-
-    // Permite mesma origem mesmo sem variável explícita
-    $host = $_SERVER['HTTP_HOST'] ?? '';
-    if ($origin !== '') {
-        $originHost = parse_url($origin, PHP_URL_HOST) ?: '';
-        $originPort = parse_url($origin, PHP_URL_PORT);
-        $originHostPort = $originPort ? "{$originHost}:{$originPort}" : $originHost;
-        $isSameHost = ($host !== '' && (strcasecmp($originHostPort, $host) === 0 || strcasecmp($originHost, $host) === 0));
-
-        if ($isSameHost || in_array($origin, $allowed, true)) {
-            header("Access-Control-Allow-Origin: {$origin}");
-            header('Vary: Origin');
-            header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
-            header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With');
-            header('Access-Control-Max-Age: 600');
-        }
+    if ($origin !== '' && isOriginAllowed($origin)) {
+        header("Access-Control-Allow-Origin: {$origin}");
+        header('Access-Control-Allow-Credentials: true');
+        header('Vary: Origin');
+        header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
+        header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-CSRF-Token');
+        header('Access-Control-Max-Age: 600');
     }
 
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
@@ -91,3 +120,4 @@ function applyApiHeaders(): void
 }
 
 applyApiHeaders();
+

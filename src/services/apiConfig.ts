@@ -63,6 +63,8 @@ export {
 import { uploadImagemOtimizada } from '../utils/imageOptimizer';
 import {
   isPhpBackendActive,
+  isPhpModuleEnabled,
+  PhpModuleName,
   getPhpApiBaseUrl,
   phpRequest,
   phpUploadDocument,
@@ -83,7 +85,11 @@ import {
   buildEventPhpPayload,
   mapEventFromPhp,
   buildProtocolCreatePayload,
-  buildProtocolEditPayload
+  buildProtocolEditPayload,
+  buildProtocolForwardPayload,
+  buildCarrosselSlidePhpPayload,
+  buildGaleriaItemPhpPayload,
+  buildFaqPhpPayload
 } from './phpContracts';
 
 export {
@@ -119,6 +125,11 @@ export const API_BASE_URL: string = getApiBaseUrl();
 export function isPhpEnvironmentActive(): boolean {
   if (phpRuntimeOverride !== null) return phpRuntimeOverride;
   return isPhpBackendActive();
+}
+
+export function isPhpModuleActive(module: PhpModuleName): boolean {
+  if (phpRuntimeOverride !== null) return phpRuntimeOverride;
+  return isPhpModuleEnabled(module);
 }
 
 export function setPhpRuntimeAvailable(available: boolean): void {
@@ -250,7 +261,7 @@ const mapInstituicaoFromPhp = (i: any) => mapInstitutionFromPhp(i);
  * 1. Autenticação Administrativa Multi-Dispositivo
  */
 export async function apiLoginAdmin(email: string, senha: string): Promise<{ token?: string; user?: any; sucesso: boolean; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('auth')) {
     const res = await phpRequest<{ token: string; expiraEm?: string; user?: any; utilizador?: any; permissoes?: any }>('auth/login.php', {
       method: 'POST',
       skipAuth: true,
@@ -315,7 +326,7 @@ export async function apiLoginAdmin(email: string, senha: string): Promise<{ tok
 }
 
 export async function apiLogoutAdmin(): Promise<void> {
-  if (!isPhpEnvironmentActive()) return;
+  if (!isPhpModuleActive('auth')) return;
   try {
     await phpRequest('auth/logout.php', { method: 'POST', ignoreUnauthorizedEvent: true });
   } catch {
@@ -324,7 +335,7 @@ export async function apiLogoutAdmin(): Promise<void> {
 }
 
 export async function apiAlterarSenha(senhaAtual: string, novaSenha: string): Promise<{ sucesso: boolean; message?: string }> {
-  if (!isPhpEnvironmentActive()) {
+  if (!isPhpModuleActive('auth')) {
     return { sucesso: false, message: 'Alteração de senha gerida pelo servidor PHP.' };
   }
   try {
@@ -339,7 +350,7 @@ export async function apiAlterarSenha(senhaAtual: string, novaSenha: string): Pr
 }
 
 export async function apiListarUtilizadores(): Promise<any[]> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('auth')) {
     const res = await phpRequest<any[]>('auth/listar.php', { query: { limit: 200 } });
     return Array.isArray(res.data) ? res.data.map(mapUserFromPhp) : [];
   }
@@ -351,7 +362,7 @@ export async function apiListarUtilizadores(): Promise<any[]> {
 }
 
 export async function apiCriarUtilizador(dados: any): Promise<{ sucesso: boolean; id?: any; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('auth')) {
     try {
       const res = await phpRequest<{ id: number }>('auth/criar.php', {
         method: 'POST',
@@ -398,8 +409,16 @@ export async function apiCriarUtilizador(dados: any): Promise<{ sucesso: boolean
 }
 
 export async function apiEditarUtilizador(dados: any): Promise<{ success: boolean; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('auth')) {
     try {
+      const rawInstId =
+        dados.instituicaoId !== undefined
+          ? dados.instituicaoId
+          : dados.instituicao_id !== undefined
+            ? dados.instituicao_id
+            : dados.instituicaoDesignada !== undefined
+              ? dados.instituicaoDesignada
+              : undefined;
       await phpRequest('auth/editar.php', {
         method: 'POST',
         body: {
@@ -409,7 +428,9 @@ export async function apiEditarUtilizador(dados: any): Promise<{ success: boolea
           perfil_codigo: dados.nivel || dados.perfil_codigo,
           ambito: dados.ambitoTipo || dados.ambito,
           direcao_id: dados.direcaoId !== undefined ? (dados.direcaoId ? Number(dados.direcaoId) : null) : undefined,
-          estado: dados.estado || (dados.status === 'Suspensa' ? 'suspenso' : dados.status === 'Inativa' ? 'inativo' : 'ativo')
+          departamento_id: dados.departamentoId !== undefined ? (dados.departamentoId ? Number(dados.departamentoId) : null) : undefined,
+          instituicao_id: rawInstId !== undefined ? (rawInstId ? Number(rawInstId) : null) : undefined,
+          estado: dados.estado || (dados.status === 'Suspensa' || dados.status === 'Bloqueada' ? 'suspenso' : dados.status === 'Inativa' || dados.status === 'Desativada' ? 'inativo' : 'ativo')
         }
       });
       return { success: true };
@@ -447,7 +468,7 @@ export async function apiEditarUtilizador(dados: any): Promise<{ success: boolea
 }
 
 export async function apiEliminarUtilizador(id: any): Promise<{ success: boolean; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('auth')) {
     try {
       await phpRequest('auth/eliminar.php', { method: 'POST', body: { id: Number(id) } });
       return { success: true };
@@ -467,7 +488,7 @@ export async function apiEliminarUtilizador(id: any): Promise<{ success: boolean
  * 2. Notícias Municipais
  */
 export async function apiListarNoticias(pagina = 1, limite = 20, categoria = ''): Promise<{ itens: any[]; paginacao?: any }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('noticias')) {
     try {
       const res = await phpRequest<any[]>('noticias/listar.php', {
         query: { page: pagina, limit: limite, categoria: categoria || undefined }
@@ -504,7 +525,7 @@ export async function apiListarNoticias(pagina = 1, limite = 20, categoria = '')
 }
 
 export async function apiCriarNoticia(noticia: any): Promise<{ sucesso: boolean; id?: any; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('noticias')) {
     try {
       const res = await phpRequest<{ id: number }>('noticias/criar.php', {
         method: 'POST',
@@ -535,7 +556,7 @@ export async function apiCriarNoticia(noticia: any): Promise<{ sucesso: boolean;
 }
 
 export async function apiEditarNoticia(noticia: any): Promise<{ success: boolean; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('noticias')) {
     try {
       await phpRequest('noticias/editar.php', {
         method: 'POST',
@@ -567,7 +588,7 @@ export async function apiEditarNoticia(noticia: any): Promise<{ success: boolean
 }
 
 export async function apiEliminarNoticia(id: string | number): Promise<{ success: boolean; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('noticias')) {
     try {
       await phpRequest('noticias/eliminar.php', { method: 'POST', body: { id: Number(id) } });
       window.dispatchEvent(new Event('municipal_news_changed'));
@@ -591,9 +612,9 @@ export async function apiEliminarNoticia(id: string | number): Promise<{ success
 
 export async function apiUploadDocumento(
   file: File,
-  meta: { visibilidade?: 'publico' | 'interno' | 'restrito'; categoria_doc?: string; entidade_tipo?: string; entidade_id?: number | string } = {}
+  meta: { visibilidade?: 'publico' | 'interno' | 'restrito'; categoria_doc?: string; entidade_tipo?: string; entidade_id?: number | string; papel_anexo?: string } = {}
 ): Promise<{ sucesso: boolean; id?: number; uuid?: string; url: string; checksum?: string; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('documentos')) {
     try {
       const res = await phpUploadDocument(file, meta);
       const url = res.data?.download_url || (res.data?.uuid_publico ? getDocumentoDownloadUrl(res.data.uuid_publico) : '');
@@ -614,7 +635,7 @@ export async function apiUploadDocumento(
 }
 
 export async function apiUploadImagem(file: File, _preset = 'noticia'): Promise<{ sucesso: boolean; caminho: string; url: string; docId?: number; uuid?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('documentos')) {
     const res = await phpUploadDocument(file, {
       visibilidade: 'publico',
       categoria_doc: _preset || 'imagem'
@@ -683,7 +704,7 @@ export async function apiCriarProtocolo(dados: {
   visivelAtendenteGeral?: boolean;
   status?: string;
 }): Promise<{ sucesso: boolean; id?: any; numeroProtocolo?: string; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('protocolos')) {
     try {
       const catalogs = await getPhpCatalogos().catch(() => ({ direcoes: [], categorias: [], distritos: [], bairros: [] }));
       const res = await phpRequest<{ id: number; numero_protocolo: string }>('protocolos/criar.php', {
@@ -787,7 +808,7 @@ export async function apiCriarProtocolo(dados: {
 }
 
 export async function apiListarProtocolos(filtros: { estado?: string; search?: string } = {}): Promise<any[]> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('protocolos')) {
     try {
       const estadoPhp = filtros.estado ? (PROTOCOL_STATUS_TO_PHP[filtros.estado.toLowerCase()] || filtros.estado) : undefined;
       const res = await phpRequest<any[]>('protocolos/listar.php', {
@@ -819,7 +840,7 @@ export async function apiListarProtocolos(filtros: { estado?: string; search?: s
 }
 
 export async function apiConsultarProtocolo(numeroOuBiOuTel: string, verificacaoPublica?: { bi?: string; telefone?: string }): Promise<any> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('protocolos')) {
     try {
       const keys = extrairChavesBuscaProtocolo(numeroOuBiOuTel);
       const res = await phpRequest<any>('protocolos/detalhe.php', {
@@ -950,7 +971,7 @@ export async function apiEditarProtocolo(dados: {
   documentoPdf?: any;
   historicoTramitacao?: any[];
 }): Promise<{ success: boolean; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('protocolos')) {
     try {
       const catalogs = await getPhpCatalogos().catch(() => ({ direcoes: [], categorias: [], distritos: [], bairros: [] }));
       const body = buildProtocolEditPayload(dados, PROTOCOL_STATUS_TO_PHP, catalogs);
@@ -1017,7 +1038,7 @@ export async function apiEditarProtocolo(dados: {
 }
 
 export async function apiEliminarProtocolo(idOuProtocolo: string | number): Promise<{ success: boolean; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('protocolos')) {
     try {
       await phpRequest('protocolos/eliminar.php', { method: 'POST', body: { id: Number(idOuProtocolo) } });
       window.dispatchEvent(new Event('municipal_protocolos_changed'));
@@ -1054,11 +1075,35 @@ export async function apiAtualizarEstadoProtocolo(dados: {
 }
 
 /**
- * Reencaminhamento de documento/protocolo com transação atómica no Firestore
+ * Reencaminhamento de documento/protocolo com transação atómica (PHP/MySQL ou Firestore)
  */
 export async function apiReencaminharProtocoloTransacional(
   input: ReencaminhamentoTransacionalInput
 ): Promise<{ success: boolean; dispatchId?: string; error?: string }> {
+  if (isPhpModuleActive('protocolos')) {
+    try {
+      const catalogs = await getPhpCatalogos().catch(() => ({ direcoes: [], categorias: [], distritos: [], bairros: [] }));
+      const payload = buildProtocolForwardPayload(input, catalogs);
+      if (!payload.direcao_destino_id) {
+        return {
+          success: false,
+          error: 'Direção de destino não mapeada para identificador numérico no catálogo MySQL.'
+        };
+      }
+      const res = await phpRequest<{ id?: number; comunicado_id?: number }>('protocolos/reencaminhar.php', {
+        method: 'POST',
+        body: payload
+      });
+      window.dispatchEvent(new Event('municipal_protocolos_changed'));
+      window.dispatchEvent(new Event('municipal_statistics_changed'));
+      return {
+        success: true,
+        dispatchId: String(res.data?.comunicado_id ?? res.data?.id ?? '')
+      };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Erro ao reencaminhar protocolo no servidor PHP.' };
+    }
+  }
   return fsReencaminharProtocoloTransacional(input);
 }
 
@@ -1067,7 +1112,7 @@ export async function apiReencaminharProtocoloTransacional(
  * 4. Instituições (Escolas, Hospitais, Mercados, Cantinas, Armazéns)
  */
 export async function apiListarInstituicoes(categoria = ''): Promise<any[]> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('instituicoes')) {
     try {
       const res = await phpRequest<any[]>('instituicoes/listar.php', {
         query: { limit: 200, search: undefined }
@@ -1090,7 +1135,7 @@ export async function apiListarInstituicoes(categoria = ''): Promise<any[]> {
 }
 
 export async function apiCriarInstituicao(dados: any): Promise<any> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('instituicoes')) {
     try {
       const catalogs = await getPhpCatalogos();
       const resolved = resolveInstitutionCatalogIds(dados, catalogs);
@@ -1162,9 +1207,10 @@ export async function apiCriarInstituicao(dados: any): Promise<any> {
 }
 
 export async function apiEditarInstituicao(dados: any): Promise<{ success: boolean; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('instituicoes')) {
     try {
-      const payloadPhp = buildInstitutionEditPayload(dados);
+      const catalogs = await getPhpCatalogos().catch(() => undefined);
+      const payloadPhp = buildInstitutionEditPayload(dados, catalogs);
       const res = await phpRequest('instituicoes/editar.php', { method: 'POST', body: payloadPhp });
       window.dispatchEvent(new Event('municipal_instituicoes_changed'));
       return { success: true, message: res.message };
@@ -1181,7 +1227,7 @@ export async function apiEditarInstituicao(dados: any): Promise<{ success: boole
 }
 
 export async function apiEliminarInstituicao(id: string | number): Promise<{ success: boolean; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('instituicoes')) {
     try {
       await phpRequest('instituicoes/eliminar.php', { method: 'POST', body: { id: Number(id) } });
       window.dispatchEvent(new Event('municipal_instituicoes_changed'));
@@ -1199,7 +1245,7 @@ export async function apiEliminarInstituicao(id: string | number): Promise<{ suc
 }
 
 export async function apiAtribuirCoordenador(instituicaoId: number, utilizadorId: number): Promise<{ success: boolean; message?: string }> {
-  if (!isPhpEnvironmentActive()) return { success: false, message: 'Disponível na API PHP/MySQL.' };
+  if (!isPhpModuleActive('instituicoes')) return { success: false, message: 'Disponível na API PHP/MySQL.' };
   try {
     const res = await phpRequest('instituicoes/atribuir_coordenador.php', {
       method: 'POST',
@@ -1215,7 +1261,7 @@ export async function apiAtribuirCoordenador(instituicaoId: number, utilizadorId
  * 5. Cadastramento Comercial (Lojas, Cantinas, Mercados, Feirantes, Armazéns)
  */
 export async function apiListarCadastramentos(): Promise<FirestoreCadastramentoComercial[]> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('cadastramentos')) {
     try {
       const res = await phpRequest<any[]>('cadastramentos/listar.php', { query: { limit: 200 } });
       return Array.isArray(res.data)
@@ -1250,7 +1296,7 @@ export async function apiListarCadastramentos(): Promise<FirestoreCadastramentoC
 }
 
 export async function apiSalvarCadastramento(dados: any): Promise<{ sucesso: boolean; id?: string; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('cadastramentos')) {
     try {
       const isEdit = Boolean(dados.id && !Number.isNaN(Number(dados.id)));
       const endpoint = isEdit ? 'cadastramentos/editar.php' : 'cadastramentos/criar.php';
@@ -1304,7 +1350,7 @@ export async function apiSalvarCadastramento(dados: any): Promise<{ sucesso: boo
 }
 
 export async function apiEliminarCadastramento(id: string): Promise<{ success: boolean; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('cadastramentos')) {
     try {
       await phpRequest('cadastramentos/eliminar.php', { method: 'POST', body: { id: Number(id) } });
       return { success: true };
@@ -1324,7 +1370,7 @@ export async function apiEliminarCadastramento(id: string): Promise<{ success: b
  * 6. Comunicação Interna & SMS Entre Direção e Painel Admin
  */
 export async function apiListarComunicados(): Promise<FirestoreComunicado[]> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('comunicados')) {
     try {
       const res = await phpRequest<any[]>('comunicados/listar.php', { query: { limit: 100 } });
       return Array.isArray(res.data) ? (res.data.map(mapComunicadoFromPhp) as unknown as FirestoreComunicado[]) : [];
@@ -1340,7 +1386,7 @@ export async function apiListarComunicados(): Promise<FirestoreComunicado[]> {
 }
 
 export async function apiSalvarComunicado(com: FirestoreComunicado): Promise<{ sucesso: boolean; id?: string; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('comunicados')) {
     try {
       const catalogs = await getPhpCatalogos().catch(() => ({ direcoes: [] }));
       const built = buildComunicadoPhpPayload(com, catalogs);
@@ -1362,7 +1408,7 @@ export async function apiSalvarComunicado(com: FirestoreComunicado): Promise<{ s
 }
 
 export async function apiMarcarComunicadoLido(destinatarioId: number, estadoLeitura: 'lido' | 'arquivado' = 'lido'): Promise<{ success: boolean }> {
-  if (!isPhpEnvironmentActive()) return { success: true };
+  if (!isPhpModuleActive('comunicados')) return { success: true };
   try {
     await phpRequest('comunicados/marcar_lido.php', {
       method: 'POST',
@@ -1375,7 +1421,7 @@ export async function apiMarcarComunicadoLido(destinatarioId: number, estadoLeit
 }
 
 export async function apiEliminarComunicado(id: string): Promise<{ success: boolean; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('comunicados')) {
     try {
       await phpRequest('comunicados/eliminar.php', { method: 'POST', body: { id: Number(id) } });
       return { success: true };
@@ -1395,7 +1441,7 @@ export async function apiEliminarComunicado(id: string): Promise<{ success: bool
  * 7. Eventos Municipais
  */
 export async function apiListarEventos(): Promise<any[]> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('eventos')) {
     try {
       const res = await phpRequest<any[]>('eventos/listar.php', { query: { limit: 100 } });
       return Array.isArray(res.data) ? res.data.map(mapEventFromPhp) : [];
@@ -1411,7 +1457,7 @@ export async function apiListarEventos(): Promise<any[]> {
 }
 
 export async function apiCriarEvento(dados: any): Promise<{ success: boolean; id?: string; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('eventos')) {
     try {
       const res = await phpRequest<{ id: number }>('eventos/criar.php', {
         method: 'POST',
@@ -1431,7 +1477,7 @@ export async function apiCriarEvento(dados: any): Promise<{ success: boolean; id
 }
 
 export async function apiEditarEvento(dados: any): Promise<{ success: boolean; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('eventos')) {
     try {
       const res = await phpRequest('eventos/editar.php', {
         method: 'POST',
@@ -1451,7 +1497,7 @@ export async function apiEditarEvento(dados: any): Promise<{ success: boolean; m
 }
 
 export async function apiEliminarEvento(id: string | number): Promise<{ success: boolean; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('eventos')) {
     try {
       await phpRequest('eventos/eliminar.php', { method: 'POST', body: { id: Number(id) } });
       return { success: true };
@@ -1510,7 +1556,7 @@ export const CONFIGURACOES_SITE_PADRAO: ConfiguracoesSite = {
 };
 
 export async function apiListarConfiguracoes(): Promise<ConfiguracoesSite> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('configuracoes')) {
     try {
       const res = await phpRequest<Array<{ grupo: string; chave: string; valor: string | null }>>('configuracoes/listar.php', {
         query: { grupo: 'portal' }
@@ -1540,7 +1586,7 @@ export async function apiListarConfiguracoes(): Promise<ConfiguracoesSite> {
 }
 
 export async function apiSalvarConfiguracoes(configuracoes: Partial<ConfiguracoesSite>): Promise<{ sucesso: boolean; message?: string }> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('configuracoes')) {
     try {
       const entries = Object.entries(configuracoes).filter(([, v]) => v !== undefined);
       await Promise.all(entries.map(([chave, valor]) =>
@@ -1566,7 +1612,7 @@ export async function apiSalvarConfiguracoes(configuracoes: Partial<Configuracoe
  * 9. Estatísticas
  */
 export async function apiGetEstatisticas(): Promise<any> {
-  if (isPhpEnvironmentActive()) {
+  if (isPhpModuleActive('estatisticas')) {
     try {
       const res = await phpRequest<any>('estatisticas.php');
       return { sucesso: true, estatisticas: res.data };
@@ -1600,19 +1646,25 @@ export async function apiGetEstatisticas(): Promise<any> {
 }
 
 /**
- * 10. Endpoints adicionais PHP/MySQL v2 (Carrossel, Catálogos, Agendamentos, Transportes, Galeria, FAQs, Notificações, Auditoria, Documentos)
+ * 10. Endpoints adicionais PHP/MySQL v2 (Carrossel, Catálogos, Agendamentos, Transportes, Galeria, FAQs, Membros, Notificações, Auditoria, Documentos)
  */
 export async function apiListarDirecoesCatalogos() {
   return phpRequest<any>('direcoes/listar.php', { skipAuth: true });
 }
-export async function apiListarCarrosselPhp() {
-  return phpRequest<any[]>('carrossel/listar.php');
+export async function apiListarCarrosselPhp(apenasAtivos = false) {
+  return phpRequest<any[]>('carrossel/listar.php', {
+    skipAuth: true,
+    query: { ativo: apenasAtivos ? 1 : undefined }
+  });
 }
 export async function apiSalvarSlideCarrosselPhp(slide: any) {
-  return phpRequest<{ id: number }>('carrossel/salvar.php', { method: 'POST', body: slide });
+  return phpRequest<{ id: number }>('carrossel/salvar.php', {
+    method: 'POST',
+    body: buildCarrosselSlidePhpPayload(slide)
+  });
 }
-export async function apiEliminarSlideCarrosselPhp(id: number) {
-  return phpRequest('carrossel/eliminar.php', { method: 'POST', body: { id } });
+export async function apiEliminarSlideCarrosselPhp(id: number | string) {
+  return phpRequest('carrossel/eliminar.php', { method: 'POST', body: { id: Number(id) } });
 }
 export async function apiListarAgendamentosPhp(estado?: string) {
   return phpRequest<any[]>('agendamentos/listar.php', { query: { estado } });
@@ -1627,10 +1679,46 @@ export async function apiCriarTransportePhp(dados: any) {
   return phpRequest<{ id: number; numero_pedido: string }>('transportes/criar.php', { method: 'POST', body: dados });
 }
 export async function apiListarGaleriaPhp(categoria?: string) {
-  return phpRequest<any[]>('galeria/listar.php', { query: { categoria } });
+  return phpRequest<any[]>('galeria/listar.php', { skipAuth: true, query: { categoria } });
+}
+export async function apiCriarGaleriaPhp(item: any) {
+  return phpRequest<{ id: number; estado?: string }>('galeria/criar.php', {
+    method: 'POST',
+    body: buildGaleriaItemPhpPayload(item)
+  });
+}
+export async function apiEditarGaleriaPhp(item: any) {
+  return phpRequest('galeria/editar.php', {
+    method: 'POST',
+    body: buildGaleriaItemPhpPayload(item)
+  });
+}
+export async function apiEliminarGaleriaPhp(id: number | string) {
+  return phpRequest('galeria/eliminar.php', { method: 'POST', body: { id: Number(id) } });
 }
 export async function apiListarFaqsPhp(categoria?: string) {
-  return phpRequest<any[]>('faqs/listar.php', { query: { categoria } });
+  return phpRequest<any[]>('faqs/listar.php', { skipAuth: true, query: { categoria } });
+}
+export async function apiSalvarFaqPhp(faq: any) {
+  return phpRequest<{ id: number }>('faqs/salvar.php', {
+    method: 'POST',
+    body: buildFaqPhpPayload(faq)
+  });
+}
+export async function apiEliminarFaqPhp(id: number | string) {
+  return phpRequest('faqs/eliminar.php', { method: 'POST', body: { id: Number(id) } });
+}
+export async function apiListarMembrosPhp(apenasAtivos = true) {
+  return phpRequest<any[]>('membros/listar.php', {
+    skipAuth: true,
+    query: { ativo: apenasAtivos ? 1 : undefined }
+  });
+}
+export async function apiSalvarMembroPhp(membro: any) {
+  return phpRequest<{ id: number }>('membros/salvar.php', {
+    method: 'POST',
+    body: membro
+  });
 }
 export async function apiListarNotificacoesPhp(naoLidas = false) {
   return phpRequest<any[]>('notificacoes/listar.php', { query: { nao_lidas: naoLidas ? 1 : undefined } });

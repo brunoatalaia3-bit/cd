@@ -19,6 +19,99 @@ function extractBearerToken(): ?string
     return trim($matches[1]);
 }
 
+function extractSessionCredential(): array
+{
+    $bearer = extractBearerToken();
+    if ($bearer !== null) {
+        return ['token' => $bearer, 'source' => 'bearer'];
+    }
+    $cookieToken = trim((string)($_COOKIE[SESSION_COOKIE_NAME] ?? ''));
+    if ($cookieToken !== '' && preg_match('/^[a-f0-9]{64}$/i', $cookieToken)) {
+        return ['token' => $cookieToken, 'source' => 'cookie'];
+    }
+    return ['token' => null, 'source' => null];
+}
+
+function resolveCookieSecurityOptions(int $expiresTimestamp, bool $httpOnly): array
+{
+    $isSecure = isHttpsRequest();
+    $requestedSameSite = ucfirst(strtolower(trim((string)SESSION_COOKIE_SAMESITE)));
+    if (!in_array($requestedSameSite, ['Lax', 'Strict', 'None'], true)) {
+        $requestedSameSite = 'Lax';
+    }
+    // Browsers rejeitam SameSite=None sem Secure; faz fallback seguro para Lax em HTTP local
+    if ($requestedSameSite === 'None' && !$isSecure) {
+        $requestedSameSite = 'Lax';
+    }
+
+    $opts = [
+        'expires'  => $expiresTimestamp,
+        'path'     => '/',
+        'secure'   => $isSecure,
+        'httponly' => $httpOnly,
+        'samesite' => $requestedSameSite,
+    ];
+    if (SESSION_COOKIE_DOMAIN !== '') {
+        $opts['domain'] = SESSION_COOKIE_DOMAIN;
+    }
+    return $opts;
+}
+
+function issueSessionCookies(string $rawToken, int $expiresTimestamp): string
+{
+    $csrfToken = bin2hex(random_bytes(24));
+    if (php_sapi_name() !== 'cli' && !headers_sent()) {
+        setcookie(SESSION_COOKIE_NAME, $rawToken, resolveCookieSecurityOptions($expiresTimestamp, true));
+        setcookie(CSRF_COOKIE_NAME, $csrfToken, resolveCookieSecurityOptions($expiresTimestamp, false));
+    }
+    return $csrfToken;
+}
+
+function clearSessionCookies(): void
+{
+    if (php_sapi_name() !== 'cli' && !headers_sent()) {
+        $past = time() - 3600;
+        setcookie(SESSION_COOKIE_NAME, '', resolveCookieSecurityOptions($past, true));
+        setcookie(CSRF_COOKIE_NAME, '', resolveCookieSecurityOptions($past, false));
+    }
+}
+
+function enforceCookieCsrfProtection(): void
+{
+    $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+    if (!in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
+        return;
+    }
+
+    $origin = trim((string)($_SERVER['HTTP_ORIGIN'] ?? ''));
+    if ($origin !== '' && !isOriginAllowed($origin)) {
+        sendJsonResponse(false, 'Pedido bloqueado pela política de origem (CSRF).', null, 403);
+    }
+    if ($origin === '' && !empty($_SERVER['HTTP_REFERER'])) {
+        $refParts = parse_url((string)$_SERVER['HTTP_REFERER']);
+        if (!empty($refParts['scheme']) && !empty($refParts['host'])) {
+            $refOrigin = $refParts['scheme'] . '://' . $refParts['host'] . (!empty($refParts['port']) ? ':' . $refParts['port'] : '');
+            if (!isOriginAllowed($refOrigin)) {
+                sendJsonResponse(false, 'Origem referer não autorizada (CSRF).', null, 403);
+            }
+        }
+    }
+
+    $csrfCookie = trim((string)($_COOKIE[CSRF_COOKIE_NAME] ?? ''));
+    $csrfHeader = trim((string)($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''));
+    if ($csrfCookie !== '') {
+        if ($csrfHeader === '' || !hash_equals($csrfCookie, $csrfHeader)) {
+            sendJsonResponse(false, 'Token CSRF ausente ou inválido.', null, 403);
+        }
+        return;
+    }
+
+    $xrw = strtolower(trim((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')));
+    if ($xrw !== 'xmlhttprequest') {
+        sendJsonResponse(false, 'Cabeçalho de proteção CSRF obrigatório para sessão por cookie.', null, 403);
+    }
+}
+
 function hashSessionToken(string $rawToken): string
 {
     return hash('sha256', $rawToken);
@@ -65,12 +158,17 @@ function loadUserPermissions(PDO $db, int $userId, int $perfilId): array
 
 function authenticateRequest(bool $required = true): ?array
 {
-    $rawToken = extractBearerToken();
+    $cred = extractSessionCredential();
+    $rawToken = $cred['token'];
     if ($rawToken === null) {
         if ($required) {
-            sendJsonResponse(false, 'Autenticação obrigatória (Authorization: Bearer <token>).', null, 401);
+            sendJsonResponse(false, 'Autenticação obrigatória (sessão cookie ou Bearer token).', null, 401);
         }
         return null;
+    }
+
+    if ($cred['source'] === 'cookie') {
+        enforceCookieCsrfProtection();
     }
 
     $db = getDatabaseConnection();
@@ -112,6 +210,9 @@ function authenticateRequest(bool $required = true): ?array
     $user = $stmt->fetch();
 
     if (!$user) {
+        if ($cred['source'] === 'cookie') {
+            clearSessionCookies();
+        }
         if ($required) {
             sendJsonResponse(false, 'Sessão inválida, expirada ou revogada.', null, 401);
         }
@@ -130,6 +231,7 @@ function authenticateRequest(bool $required = true): ?array
     $user['must_change_password'] = (int)$user['must_change_password'] === 1;
     $user['permissoes'] = loadUserPermissions($db, $user['id'], $user['perfil_id']);
     $user['token_hash'] = $tokenHash;
+    $user['auth_source'] = $cred['source'];
 
     return $user;
 }

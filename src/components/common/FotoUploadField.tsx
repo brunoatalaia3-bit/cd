@@ -10,7 +10,7 @@ import {
   User
 } from 'lucide-react';
 import { comprimirArquivoParaDataUrl, otimizarDataUrlImagem, uploadImagemOtimizada } from '../../utils/imageOptimizer';
-import { isPhpBackendActive } from '../../services/phpApiClient';
+import { isPhpModuleEnabled } from '../../services/phpApiClient';
 import { SafeImage } from './SafeImage';
 
 export interface FotoUploadFieldProps {
@@ -69,7 +69,7 @@ export const FotoUploadField: React.FC<FotoUploadFieldProps> = ({
     try {
       const maxW = isPerfil ? 400 : 850;
       const maxH = isPerfil ? 400 : 550;
-      if (isPhpBackendActive()) {
+      if (isPhpModuleEnabled('documentos')) {
         const uploaded = await uploadImagemOtimizada(file, isPerfil ? 'avatar' : 'instituicao', maxW, maxH);
         onChange(uploaded.url);
         setInputUrlVal(uploaded.url);

@@ -10,6 +10,24 @@ import { obterTokenSessao, limparSessao } from '../utils/session';
 
 export type DataBackendMode = 'php' | 'firebase';
 
+export type PhpModuleName =
+  | 'auth'
+  | 'instituicoes'
+  | 'protocolos'
+  | 'noticias'
+  | 'eventos'
+  | 'comunicados'
+  | 'cadastramentos'
+  | 'carrossel'
+  | 'galeria'
+  | 'faqs'
+  | 'estatisticas'
+  | 'configuracoes'
+  | 'documentos'
+  | 'transportes'
+  | 'agendamentos'
+  | 'auditoria';
+
 export interface PhpApiResponse<T = any> {
   success: boolean;
   message: string;
@@ -46,6 +64,7 @@ export class PhpApiError extends Error {
 }
 
 const DEFAULT_TIMEOUT_MS = 15000;
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 function readEnv(key: string): string {
   try {
@@ -59,7 +78,7 @@ function readEnv(key: string): string {
 /**
  * Resolve o modo ativo de backend de dados:
  * - Defina VITE_DATA_BACKEND=php no .env (produção AngoWeb / staging) para usar exclusivamente PHP/MySQL.
- * - Mantém 'firebase' por defeito apenas enquanto a validação em servidor PHP/MySQL não for ativada.
+ * - Para ativação progressiva por módulo mantendo o Firebase como padrão, defina VITE_PHP_MODULES=modulo1,modulo2.
  */
 export function getDataBackendMode(): DataBackendMode {
   const configured = readEnv('VITE_DATA_BACKEND').toLowerCase();
@@ -70,6 +89,30 @@ export function getDataBackendMode(): DataBackendMode {
 
 export function isPhpBackendActive(): boolean {
   return getDataBackendMode() === 'php';
+}
+
+export function parseEnabledPhpModules(rawModules: string, mode: DataBackendMode): Set<string> {
+  if (mode === 'php') {
+    return new Set(['all']);
+  }
+  const clean = (rawModules || '')
+    .split(',')
+    .map((m) => m.trim().toLowerCase())
+    .filter(Boolean);
+  return new Set(clean);
+}
+
+export function getEnabledPhpModules(): Set<string> {
+  return parseEnabledPhpModules(readEnv('VITE_PHP_MODULES'), getDataBackendMode());
+}
+
+export function isPhpModuleEnabled(module?: PhpModuleName): boolean {
+  const mode = getDataBackendMode();
+  if (mode === 'php') return true;
+  const enabled = getEnabledPhpModules();
+  if (enabled.has('all') || enabled.has('*')) return true;
+  if (!module) return false;
+  return enabled.has(module.toLowerCase());
 }
 
 export function getPhpApiBaseUrl(): string {
@@ -104,12 +147,42 @@ export function getDocumentoDownloadUrl(uuidPublico: string): string {
   return buildPhpApiUrl('documentos/download.php', { uuid: uuidPublico });
 }
 
+export function readCookieValue(name: string, cookieString?: string): string | null {
+  const source = cookieString !== undefined
+    ? cookieString
+    : (typeof document !== 'undefined' ? document.cookie : '');
+  if (!source) return null;
+  const prefix = `${name}=`;
+  for (const part of source.split(';')) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      return decodeURIComponent(trimmed.slice(prefix.length));
+    }
+  }
+  return null;
+}
+
+export function buildCsrfHeaders(method: string, cookieString?: string): Record<string, string> {
+  const upperMethod = (method || 'GET').toUpperCase();
+  if (!MUTATING_METHODS.has(upperMethod)) {
+    return {};
+  }
+  const result: Record<string, string> = {
+    'X-Requested-With': 'XMLHttpRequest'
+  };
+  const csrfCookie = readCookieValue('cacuaco_csrf', cookieString);
+  if (csrfCookie) {
+    result['X-CSRF-Token'] = csrfCookie;
+  }
+  return result;
+}
+
 export interface PhpRequestOptions extends Omit<RequestInit, 'body'> {
   body?: any;
   query?: Record<string, string | number | boolean | null | undefined>;
   timeoutMs?: number;
   skipAuth?: boolean;
-  /** Evita disparar evento global de expiração (ex.: durante o próprio login) */
+  /** Evita disparar evento global de expiração (ex.: durante o próprio login ou check silencioso) */
   ignoreUnauthorizedEvent?: boolean;
 }
 
@@ -133,6 +206,7 @@ export async function phpRequest<T = any>(
     ignoreUnauthorizedEvent = false,
     headers: customHeaders,
     method = 'GET',
+    credentials,
     ...rest
   } = options;
 
@@ -141,8 +215,10 @@ export async function phpRequest<T = any>(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+  const csrfHeaders = buildCsrfHeaders(method);
   const headers: Record<string, string> = {
     Accept: 'application/json',
+    ...csrfHeaders,
     ...((customHeaders as Record<string, string>) || {})
   };
 
@@ -161,6 +237,7 @@ export async function phpRequest<T = any>(
     const response = await fetch(url, {
       ...rest,
       method,
+      credentials: credentials ?? 'include',
       headers,
       body: body === undefined
         ? undefined
@@ -235,6 +312,7 @@ export async function phpUploadDocument(
     categoria_doc?: string;
     entidade_tipo?: string;
     entidade_id?: number | string;
+    papel_anexo?: string;
   } = {}
 ): Promise<PhpApiResponse<{
   id: number;
@@ -253,6 +331,7 @@ export async function phpUploadDocument(
   if (meta.entidade_id !== undefined && meta.entidade_id !== null) {
     form.append('entidade_id', String(meta.entidade_id));
   }
+  if (meta.papel_anexo) form.append('papel_anexo', meta.papel_anexo);
 
   return phpRequest('documentos/upload.php', {
     method: 'POST',
@@ -269,3 +348,26 @@ export async function checkPhpApiHealth(): Promise<{ ok: boolean; message: strin
     return { ok: false, message: err?.message || 'API indisponível' };
   }
 }
+
+export async function checkPhpEnvironmentDiagnostics(): Promise<PhpApiResponse<any>> {
+  return phpRequest('diagnostico_ambiente.php', {
+    method: 'GET',
+    timeoutMs: 12000
+  });
+}
+
+export async function runIsolatedPhase2Test(
+  titulo = 'Teste Fase 2 React-PHP-PDO-MySQL',
+  payload: Record<string, unknown> = {}
+): Promise<PhpApiResponse<any>> {
+  return phpRequest('teste_comunicacao.php', {
+    method: 'POST',
+    body: {
+      modo: 'roundtrip',
+      titulo,
+      payload
+    },
+    timeoutMs: 15000
+  });
+}
+

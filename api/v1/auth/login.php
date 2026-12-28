@@ -48,7 +48,8 @@ try {
     $rawToken = generateSessionToken();
     $tokenHash = hashSessionToken($rawToken);
     $agora = utcNow();
-    $expiraEm = gmdate('Y-m-d H:i:s', time() + (SESSION_TTL_HOURS * 3600));
+    $expiraTs = time() + (SESSION_TTL_HOURS * 3600);
+    $expiraEm = gmdate('Y-m-d H:i:s', $expiraTs);
 
     $db->beginTransaction();
 
@@ -71,10 +72,13 @@ try {
     logAudit($db, (int)$user['id'], 'LOGIN_SUCESSO', 'auth', 'utilizadores', (int)$user['id'], 'Sessão iniciada com sucesso.');
     $db->commit();
 
+    $csrfToken = issueSessionCookies($rawToken, $expiraTs);
     $permissoes = loadUserPermissions($db, (int)$user['id'], (int)$user['perfil_id']);
 
     sendJsonResponse(true, 'Autenticação realizada com sucesso.', [
         'token'     => $rawToken,
+        'csrfToken' => $csrfToken,
+        'authMode'  => 'cookie_and_bearer_transition',
         'expiraEm'  => $expiraEm,
         'user'      => [
             'id'                           => (int)$user['id'],

@@ -14,9 +14,22 @@ import {
   buildEventPhpPayload,
   mapEventFromPhp,
   buildProtocolEditPayload,
+  buildProtocolForwardPayload,
+  mapCarrosselSlideFromPhp,
+  buildCarrosselSlidePhpPayload,
+  mapGaleriaItemFromPhp,
+  buildGaleriaItemPhpPayload,
+  mapFaqFromPhp,
+  buildFaqPhpPayload,
+  mapPhpEstatisticasToCards,
   normalizePortalImageUrl,
   type PhpCatalogs
 } from '../phpContracts.ts';
+import {
+  parseEnabledPhpModules,
+  readCookieValue,
+  buildCsrfHeaders
+} from '../phpApiClient.ts';
 
 const MOCK_CATALOGS: PhpCatalogs = {
   direcoes: [
@@ -129,6 +142,32 @@ describe('Institution Numeric ID Resolution & Payloads', () => {
     });
   });
 
+  it('supports Kikolo and Vila Sede aliases consistently', () => {
+    const kikoloRes = resolveInstitutionCatalogIds(
+      {
+        nome: 'Posto Médico Kikolo',
+        categoria: 'hospital',
+        localizacao: { distrito: 'Kikolo', bairro: 'Boa Esperança' }
+      },
+      MOCK_CATALOGS
+    );
+    assert.equal(kikoloRes.ok, true);
+    assert.equal(kikoloRes.ids?.distrito_id, 2);
+    assert.equal(kikoloRes.ids?.bairro_id, 200);
+
+    const vilaRes = resolveInstitutionCatalogIds(
+      {
+        nome: 'Escola Vila Sede',
+        categoria: 'escola',
+        localizacao: { distrito: 'Vila Sede', bairro: 'Vila Sede' }
+      },
+      MOCK_CATALOGS
+    );
+    assert.equal(vilaRes.ok, true);
+    assert.equal(vilaRes.ids?.distrito_id, 1);
+    assert.equal(vilaRes.ids?.bairro_id, 100);
+  });
+
   it('ignores bairro from a different distrito and fails clearly when catalog IDs are missing', () => {
     const validWrongBairro = resolveInstitutionCatalogIds(
       {
@@ -156,7 +195,7 @@ describe('Institution Numeric ID Resolution & Payloads', () => {
     assert.ok(invalid.missingFields.includes('distrito_id'));
   });
 
-  it('maps institution create/edit/read statuses bidirectionally', () => {
+  it('maps institution create/edit/read statuses and nested sector details bidirectionally', () => {
     const createPayload = buildInstitutionCreatePayload(
       {
         nome: 'Mercado Central',
@@ -173,12 +212,31 @@ describe('Institution Numeric ID Resolution & Payloads', () => {
     assert.equal(createPayload.categoria_id, 15);
     assert.equal(createPayload.director_nome, 'João Silva');
 
-    const editPayload = buildInstitutionEditPayload({
-      id: '25',
-      status_operacional: 'Em Obras',
-      approval_status: 'Aprovado'
-    });
+    const editPayload = buildInstitutionEditPayload(
+      {
+        id: '25',
+        categoria: 'escola',
+        localizacao: { distrito: 'Vila Sede', bairro: 'Vila Sede' },
+        foto_fachada_doc_id: 301,
+        foto_director_doc_id: 302,
+        detalhes_educacao: { total_salas: 12, total_alunos: 480, total_professores: 24 },
+        detalhes_saude: { total_camas: 0, capacidade_diaria: 0 },
+        documento_vinculos: [{ documento_id: 303, papel_anexo: 'anexo_geral' }],
+        status_operacional: 'Em Obras',
+        approval_status: 'Aprovado'
+      },
+      MOCK_CATALOGS
+    );
     assert.equal(editPayload.id, 25);
+    assert.equal(editPayload.categoria_id, 10);
+    assert.equal(editPayload.direcao_id, 1);
+    assert.equal(editPayload.distrito_id, 1);
+    assert.equal(editPayload.bairro_id, 100);
+    assert.equal(editPayload.foto_fachada_doc_id, 301);
+    assert.equal(editPayload.foto_director_doc_id, 302);
+    assert.deepEqual(editPayload.detalhes_educacao, { total_salas: 12, total_alunos: 480, total_professores: 24 });
+    assert.deepEqual(editPayload.detalhes_saude, { total_camas: 0, capacidade_diaria: 0 });
+    assert.deepEqual(editPayload.documento_vinculos, [{ documento_id: 303, papel_anexo: 'anexo_geral' }]);
     assert.equal(editPayload.estado_operacional, 'em_obras');
     assert.equal(editPayload.estado_aprovacao, 'aprovada');
 
@@ -239,7 +297,7 @@ describe('Comunicados, Noticias, Eventos & Protocolos Contracts', () => {
     assert.equal(mapped.lido, false);
   });
 
-  it('builds news & events payloads and maps protocol edit direcao_destino_id', () => {
+  it('builds news & events payloads and maps protocol edit & transactional forward payloads', () => {
     const newsPayload = buildNewsPhpPayload({
       id: '12',
       title: 'Nova Escola',
@@ -290,6 +348,156 @@ describe('Comunicados, Noticias, Eventos & Protocolos Contracts', () => {
     );
     assert.equal(protEdit.direcao_destino_id, 2);
     assert.equal(protEdit.estado, 'encaminhado');
+
+    const forwardSec = buildProtocolForwardPayload(
+      {
+        protocoloId: 44,
+        destinoId: 'secretaria_geral',
+        observacao: 'Submeter para despacho',
+        urgencia: 'alta'
+      },
+      MOCK_CATALOGS
+    );
+    assert.equal(forwardSec.id, 44);
+    assert.equal(forwardSec.estado_destino, 'encaminhado_secretaria_geral');
+    assert.equal(forwardSec.prioridade, 'alta');
+
+    const forwardDir = buildProtocolForwardPayload(
+      {
+        protocoloCodigo: 'CAC-2026-0009',
+        destinoId: 'saude',
+        observacao: 'Vistoria sanitária'
+      },
+      MOCK_CATALOGS
+    );
+    assert.equal(forwardDir.numero_protocolo, 'CAC-2026-0009');
+    assert.equal(forwardDir.direcao_destino_id, 2);
+    assert.equal(forwardDir.estado_destino, 'encaminhado');
+  });
+});
+
+describe('Phase 2 Carrossel, Galeria, FAQs, Estatísticas & Auth/Module Helpers', () => {
+  it('maps Carrossel slides bidirectionally', () => {
+    const payload = buildCarrosselSlidePhpPayload({
+      id: '8',
+      tag: 'Infraestruturas',
+      title: 'Nova Via Estruturante',
+      subtitle: 'Ligação Kicolo — Vila Sede',
+      foco: 'object-center',
+      docId: 91,
+      ordem: 2,
+      ativo: true
+    });
+    assert.equal(payload.id, 8);
+    assert.equal(payload.imagem_doc_id, 91);
+    assert.equal(payload.etiqueta, 'Infraestruturas');
+
+    const mapped = mapCarrosselSlideFromPhp({
+      id: 8,
+      etiqueta: 'Infraestruturas',
+      titulo: 'Nova Via Estruturante',
+      subtitulo: 'Ligação Kicolo — Vila Sede',
+      imagem_url: '/api/v1/documentos/download.php?uuid=slide-8&inline=1',
+      imagem_doc_id: 91,
+      foco_enquadramento: 'object-center',
+      ordem: 2,
+      ativo: 1
+    });
+    assert.equal(mapped.id, '8');
+    assert.equal(mapped.imagem_doc_id, 91);
+    assert.equal(mapped.ativo, true);
+    assert.equal(mapped.image, '/api/v1/documentos/download.php?uuid=slide-8&inline=1');
+  });
+
+  it('maps Galeria items & FAQs bidirectionally', () => {
+    const galPayload = buildGaleriaItemPhpPayload({
+      titulo: 'Mercado Renovado',
+      categoria: 'Infraestruturas',
+      origem: 'Gabinete de Comunicação',
+      docId: 120,
+      status: 'Publicado',
+      data: '15/09/2026'
+    });
+    assert.equal(galPayload.imagem_doc_id, 120);
+    assert.equal(galPayload.estado, 'publicado');
+    assert.equal(galPayload.data_registo, '2026-09-15');
+
+    const mappedGal = mapGaleriaItemFromPhp({
+      id: 14,
+      titulo: 'Mercado Renovado',
+      categoria: 'Infraestruturas',
+      origem_texto: 'Gabinete de Comunicação',
+      imagem_url: '/api/v1/documentos/download.php?uuid=gal-14&inline=1',
+      imagem_doc_id: 120,
+      estado: 'pendente_revisao'
+    });
+    assert.equal(mappedGal.status, 'Pendente_Revisao');
+    assert.equal(mappedGal.imagem_doc_id, 120);
+
+    const faqPayload = buildFaqPhpPayload({
+      id: '3',
+      question: 'Como consultar protocolo?',
+      answer: 'Aceda à aba Protocolos e informe o código.',
+      category: 'Protocolos',
+      ordem: 1,
+      status: 'Publicado'
+    });
+    assert.equal(faqPayload.id, 3);
+    assert.equal(faqPayload.pergunta, 'Como consultar protocolo?');
+    assert.equal(faqPayload.estado, 'publicado');
+
+    const mappedFaq = mapFaqFromPhp({
+      id: 3,
+      pergunta: 'Como consultar protocolo?',
+      resposta: 'Aceda à aba Protocolos e informe o código.',
+      categoria: 'Protocolos',
+      ordem: 1,
+      estado: 'rascunho'
+    });
+    assert.equal(mappedFaq.status, 'Rascunho');
+    assert.equal(mappedFaq.question, 'Como consultar protocolo?');
+  });
+
+  it('maps PHP estatisticas payload into Home KPI cards', () => {
+    const cards = mapPhpEstatisticasToCards({
+      total_escolas: 42,
+      total_saude: 18,
+      total_cadastramentos: 310,
+      total_protocolos: 75,
+      total_instituicoes: 89
+    });
+    assert.equal(cards.length, 5);
+    assert.deepEqual(
+      cards.map(c => ({ count: c.count, iconName: c.iconName })),
+      [
+        { count: '42', iconName: 'GraduationCap' },
+        { count: '18', iconName: 'HeartPulse' },
+        { count: '310', iconName: 'Store' },
+        { count: '75', iconName: 'FileCheck' },
+        { count: '89', iconName: 'Hammer' }
+      ]
+    );
+  });
+
+  it('parses selective VITE_PHP_MODULES activation & builds CSRF headers safely', () => {
+    const emptyFb = parseEnabledPhpModules('', 'firebase');
+    assert.equal(emptyFb.size, 0);
+
+    const partialFb = parseEnabledPhpModules('carrossel, faqs , estatisticas', 'firebase');
+    assert.equal(partialFb.has('carrossel'), true);
+    assert.equal(partialFb.has('faqs'), true);
+    assert.equal(partialFb.has('estatisticas'), true);
+    assert.equal(partialFb.has('auth'), false);
+
+    const fullPhp = parseEnabledPhpModules('', 'php');
+    assert.equal(fullPhp.has('all'), true);
+
+    assert.equal(readCookieValue('cacuaco_csrf', 'foo=1; cacuaco_csrf=abc%3D123; bar=2'), 'abc=123');
+    assert.deepEqual(buildCsrfHeaders('GET', 'cacuaco_csrf=tok123'), {});
+    assert.deepEqual(buildCsrfHeaders('POST', 'cacuaco_csrf=tok123'), {
+      'X-Requested-With': 'XMLHttpRequest',
+      'X-CSRF-Token': 'tok123'
+    });
   });
 });
 

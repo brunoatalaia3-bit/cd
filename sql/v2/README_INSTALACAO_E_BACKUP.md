@@ -39,11 +39,27 @@ tail -n 5 backup_cacuaco_*.sql
 6. `06_tabelas_historico_auditoria_notificacoes.sql` (3 tabelas)
 7. `07_indices_restricoes_fks.sql` (índices + FKs sem desligar `FOREIGN_KEY_CHECKS`)
 8. `08_dados_iniciais_indispensaveis.sql` (6 perfis, 13 módulos, 12 direções e matriz `perfil_permissoes`)
+9. `09_sementes_catalogos_cacuaco.sql` (distritos, bairros, categorias de instituição, conselhos e configurações iniciais — idempotente)
+10. `10_tabela_teste_isolada.sql` (tabela isolada `teste_comunicacao_fase2` para validação real sem afetar dados de produção)
 
-## 3. Criação do Primeiro Administrador (Sem Senha Fixa)
+## 3. Verificação Prévia Antes de Executar Sementes em Base Existente
+
+```sql
+SELECT table_name, table_rows
+FROM information_schema.tables
+WHERE table_schema = DATABASE()
+  AND table_name IN ('direcoes','categorias_instituicao','distritos','bairros','perfis_acesso','utilizadores');
+
+SELECT COUNT(*) AS total_distritos FROM distritos;
+SELECT COUNT(*) AS total_bairros FROM bairros;
+SELECT COUNT(*) AS total_categorias FROM categorias_instituicao;
+```
+
+## 4. Criação do Primeiro Administrador (Sem Senha Fixa)
 
 Execute exclusivamente por linha de comando (SSH/terminal):
 ```bash
 php api/v1/setup_admin_cli.php
 ```
 O script recusa execução via HTTP e grava a palavra-passe apenas como hash seguro (`password_hash`).
+

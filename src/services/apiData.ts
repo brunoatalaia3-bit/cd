@@ -49,7 +49,8 @@ import {
   saveStoredUsers,
   deduplicateAndNormalizeUsers,
   INITIAL_USERS,
-  getDynamicStatistics
+  getDynamicStatistics,
+  getStoredStatisticsConfig
 } from '../data/municipalStore';
 import { getStoredDirecaoEntidades } from '../data/direcoesEntidadesData';
 import { deduplicateProtocols, getProtocolDeduplicationKey } from '../utils/protocolDeduplication';
@@ -70,8 +71,15 @@ import {
   FirestoreNoticia,
   FirestoreUsuario
 } from './firestoreService';
-import { isPhpBackendActive, phpRequest } from './phpApiClient';
-import { mapInstitutionFromPhp, mapNewsFromPhp, normalizePortalImageUrl } from './phpContracts';
+import { isPhpBackendActive, isPhpModuleEnabled, phpRequest } from './phpApiClient';
+import {
+  mapInstitutionFromPhp,
+  mapNewsFromPhp,
+  normalizePortalImageUrl,
+  mapPhpEstatisticasToCards,
+  setCachedPhpEstatisticas,
+  getCachedPhpEstatisticas
+} from './phpContracts';
 import {
   apiListarInstituicoes,
   apiCriarInstituicao,
@@ -89,7 +97,8 @@ import {
   apiListarUtilizadores,
   apiCriarUtilizador,
   apiEditarUtilizador,
-  apiEliminarUtilizador
+  apiEliminarUtilizador,
+  apiGetEstatisticas
 } from './apiConfig';
 
 const KEY_INSTITUICOES = 'cacuaco_instituicoes_unificadas_v2';
@@ -142,15 +151,22 @@ export function initializeRealtimeDataSync(): () => void {
   }
   state.initialized = true;
 
-  // Modo PHP/MySQL v2: não abre listeners Firestore; carrega dados da API REST PHP
-  if (isPhpBackendActive()) {
+  const usePhpInst = isPhpBackendActive() || isPhpModuleEnabled('instituicoes');
+  const usePhpProt = isPhpBackendActive() || isPhpModuleEnabled('protocolos');
+  const usePhpNews = isPhpBackendActive() || isPhpModuleEnabled('noticias');
+  const usePhpAuth = isPhpBackendActive() || isPhpModuleEnabled('auth');
+  const usePhpStats = isPhpBackendActive() || isPhpModuleEnabled('estatisticas');
+
+  // Modo PHP/MySQL v2 (total ou modular): sincroniza os módulos ativados com a API REST PHP
+  if (usePhpInst || usePhpNews || usePhpStats) {
     const syncFromPhp = async () => {
       try {
-        const [instRes, newsRes] = await Promise.allSettled([
-          phpRequest<any[]>('instituicoes/listar.php', { skipAuth: false }),
-          phpRequest<any[]>('noticias/listar.php', { skipAuth: false })
+        const [instRes, newsRes, statsRes] = await Promise.allSettled([
+          usePhpInst ? phpRequest<any[]>('instituicoes/listar.php', { skipAuth: true }) : Promise.resolve(null),
+          usePhpNews ? phpRequest<any[]>('noticias/listar.php', { skipAuth: true }) : Promise.resolve(null),
+          usePhpStats ? apiGetEstatisticas() : Promise.resolve(null)
         ]);
-        if (instRes.status === 'fulfilled' && Array.isArray(instRes.value?.data)) {
+        if (instRes.status === 'fulfilled' && instRes.value && Array.isArray(instRes.value?.data)) {
           const docs = instRes.value.data.map(mapInstitutionFromPhp) as InstituicaoMunicipal[];
           state.instituicoes = docs;
           state.escolas = docs.filter(i => i.categoria === 'escola' || (i.area_setorial || '').toLowerCase().includes('educa')).map(normalizeEscola);
@@ -159,9 +175,12 @@ export function initializeRealtimeDataSync(): () => void {
           window.dispatchEvent(new Event('municipal_schools_changed'));
           window.dispatchEvent(new Event('municipal_health_changed'));
         }
-        if (newsRes.status === 'fulfilled' && Array.isArray(newsRes.value?.data)) {
+        if (newsRes.status === 'fulfilled' && newsRes.value && Array.isArray(newsRes.value?.data)) {
           state.noticias = newsRes.value.data.map(mapNewsFromPhp) as ExtendedNewsItem[];
           window.dispatchEvent(new Event('municipal_news_changed'));
+        }
+        if (statsRes.status === 'fulfilled' && statsRes.value?.sucesso && statsRes.value?.estatisticas) {
+          setCachedPhpEstatisticas(statsRes.value.estatisticas);
         }
         window.dispatchEvent(new Event('municipal_statistics_changed'));
         notifySubscribers();
@@ -170,13 +189,16 @@ export function initializeRealtimeDataSync(): () => void {
       }
     };
     void syncFromPhp();
+  }
+
+  if (isPhpBackendActive()) {
     return () => {
       state.initialized = false;
     };
   }
 
   // 1. Subscrição em Tempo Real: Instituições (Escolas, Hospitais, Mercados, etc.)
-  try {
+  if (!usePhpInst) try {
     const unsubInst = onSnapshot(collection(db, 'instituicoes'), (snapshot) => {
       const docs = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as InstituicaoMunicipal));
       state.instituicoes = docs;
@@ -220,7 +242,7 @@ export function initializeRealtimeDataSync(): () => void {
   }
 
   // 2. Subscrição em Tempo Real: Protocolos dos Munícipes
-  try {
+  if (!usePhpProt) try {
     const unsubProt = onSnapshot(collection(db, 'protocolos'), (snapshot) => {
       const localMap = new Map(
         getStoredProtocols().map(lp => [getProtocolDeduplicationKey(lp), lp])
@@ -284,7 +306,7 @@ export function initializeRealtimeDataSync(): () => void {
   }
 
   // 3. Subscrição em Tempo Real: Notícias Municipais
-  try {
+  if (!usePhpNews) try {
     const unsubNews = onSnapshot(collection(db, 'noticias'), (snapshot) => {
       const docs = snapshot.docs.map(d => {
         const data = d.data();
@@ -321,7 +343,7 @@ export function initializeRealtimeDataSync(): () => void {
   }
 
   // 4. Subscrição em Tempo Real: Utilizadores (Contas de Acesso)
-  try {
+  if (!usePhpAuth) try {
     const unsubUsers = onSnapshot(collection(db, 'usuarios'), (snapshot) => {
       const docs = snapshot.docs.map(d => {
         const u = d.data();
@@ -390,7 +412,7 @@ export const apiData = {
   // ESCOLAS
   // --------------------------------------------------------------------------
   async getSchools(): Promise<Escola[]> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('instituicoes')) {
       const list = await apiListarInstituicoes();
       const schools = list.filter(i =>
         i.categoria === 'escola' ||
@@ -453,7 +475,7 @@ export const apiData = {
       approval_status: 'Publicado'
     };
 
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('instituicoes')) {
       const isExistingNumeric = Boolean(school.id && /^\d+$/.test(String(school.id)));
       if (isExistingNumeric) {
         const res = await apiEditarInstituicao(instPayload);
@@ -485,7 +507,7 @@ export const apiData = {
   },
 
   async deleteSchool(id: string): Promise<void> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('instituicoes')) {
       const res = await apiEliminarInstituicao(id);
       if (!res.success) {
         throw new Error(res.message || 'Erro ao eliminar escola no servidor PHP.');
@@ -503,7 +525,7 @@ export const apiData = {
   // UNIDADES DE SAÚDE (HOSPITAIS E CENTROS MÉDICOS)
   // --------------------------------------------------------------------------
   async getHealthFacilities(): Promise<HealthFacility[]> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('instituicoes')) {
       const list = await apiListarInstituicoes();
       const health = list.filter(i =>
         i.categoria === 'hospital' ||
@@ -579,7 +601,7 @@ export const apiData = {
       approval_status: 'Publicado'
     };
 
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('instituicoes')) {
       const isExistingNumeric = Boolean(facility.id && /^\d+$/.test(String(facility.id)));
       if (isExistingNumeric) {
         const res = await apiEditarInstituicao(instPayload);
@@ -608,7 +630,7 @@ export const apiData = {
   },
 
   async deleteHealthFacility(id: string): Promise<void> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('instituicoes')) {
       const res = await apiEliminarInstituicao(id);
       if (!res.success) {
         throw new Error(res.message || 'Erro ao eliminar unidade de saúde no servidor PHP.');
@@ -626,7 +648,7 @@ export const apiData = {
   // INSTITUIÇÕES UNIFICADAS (COMÉRCIO, MERCADOS, ARMAZÉNS, INFRAESTRUTURAS)
   // --------------------------------------------------------------------------
   async getInstituicoes(categoria?: string): Promise<InstituicaoMunicipal[]> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('instituicoes')) {
       const list = await apiListarInstituicoes(categoria && categoria !== 'todas' ? categoria : '');
       state.instituicoes = list;
       return list;
@@ -665,7 +687,7 @@ export const apiData = {
       approval_status: inst.approval_status || 'Publicado'
     };
 
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('instituicoes')) {
       const isExistingNumeric = Boolean(inst.id && /^\d+$/.test(String(inst.id)));
       if (isExistingNumeric) {
         const res = await apiEditarInstituicao(payload);
@@ -694,7 +716,7 @@ export const apiData = {
   },
 
   async deleteInstituicao(id: string): Promise<void> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('instituicoes')) {
       const res = await apiEliminarInstituicao(id);
       if (!res.success) {
         throw new Error(res.message || 'Erro ao eliminar instituição no servidor PHP.');
@@ -712,7 +734,7 @@ export const apiData = {
   // PROTOCOLOS DOS MUNÍCIPES
   // --------------------------------------------------------------------------
   async getProtocols(): Promise<CitizenProtocol[]> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('protocolos')) {
       const list = await apiListarProtocolos();
       state.protocolos = list as CitizenProtocol[];
       return state.protocolos;
@@ -722,7 +744,7 @@ export const apiData = {
   },
 
   async consultProtocol(numeroOuBiOuTel: string): Promise<CitizenProtocol | null> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('protocolos')) {
       return (await apiConsultarProtocolo(numeroOuBiOuTel)) as CitizenProtocol | null;
     }
     const queryStr = numeroOuBiOuTel.trim().toLowerCase();
@@ -757,7 +779,7 @@ export const apiData = {
   },
 
   async createProtocol(data: Omit<CitizenProtocol, 'id' | 'dataSubmissao'> & { id?: string }): Promise<CitizenProtocol> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('protocolos')) {
       const res = await apiCriarProtocolo({
         cidadao_nome: data.cidadaoNome,
         cidadao_email: data.cidadaoEmail,
@@ -820,7 +842,7 @@ export const apiData = {
   },
 
   async updateProtocol(id: string, updates: Partial<CitizenProtocol>): Promise<void> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('protocolos')) {
       const res = await apiEditarProtocolo({
         id,
         status: updates.status,
@@ -841,7 +863,7 @@ export const apiData = {
   },
 
   async deleteProtocol(id: string): Promise<void> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('protocolos')) {
       const res = await apiEliminarProtocolo(id);
       if (!res.success) {
         throw new Error(res.message || 'Erro ao eliminar protocolo no servidor PHP.');
@@ -859,7 +881,7 @@ export const apiData = {
   // NOTÍCIAS MUNICIPAIS
   // --------------------------------------------------------------------------
   async getNews(): Promise<ExtendedNewsItem[]> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('noticias')) {
       const { itens } = await apiListarNoticias(1, 100);
       state.noticias = itens as ExtendedNewsItem[];
       return state.noticias;
@@ -870,7 +892,7 @@ export const apiData = {
 
   async saveNews(newsItem: Partial<ExtendedNewsItem> & { title: string }): Promise<string> {
     const rawAny = newsItem as any;
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('noticias')) {
       const isExistingNumeric = Boolean(newsItem.id && /^\d+$/.test(String(newsItem.id)));
       if (isExistingNumeric) {
         const res = await apiEditarNoticia(newsItem);
@@ -904,7 +926,7 @@ export const apiData = {
   },
 
   async deleteNews(id: string): Promise<void> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('noticias')) {
       const res = await apiEliminarNoticia(id);
       if (!res.success) {
         throw new Error(res.message || 'Erro ao eliminar notícia no servidor PHP.');
@@ -922,7 +944,7 @@ export const apiData = {
   // UTILIZADORES / CONTAS DE ACESSO (FIRESTORE REALTIME COMO FONTE DA VERDADE)
   // --------------------------------------------------------------------------
   async getUsers(): Promise<UserAccountItem[]> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('auth')) {
       const users = await apiListarUtilizadores();
       state.usuarios = users as UserAccountItem[];
       return state.usuarios;
@@ -969,7 +991,7 @@ export const apiData = {
   },
 
   async saveUser(user: Partial<UserAccountItem> & { nome: string; email: string }): Promise<UserAccountItem> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('auth')) {
       const isExistingNumeric = Boolean(user.id && /^\d+$/.test(String(user.id)));
       if (isExistingNumeric) {
         const res = await apiEditarUtilizador(user);
@@ -1028,7 +1050,7 @@ export const apiData = {
   },
 
   async updateUser(id: string | number, updates: Partial<UserAccountItem>): Promise<void> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('auth')) {
       const res = await apiEditarUtilizador({ ...updates, id });
       if (!res.success) {
         throw new Error(res.message || 'Erro ao atualizar utilizador no servidor PHP.');
@@ -1049,7 +1071,7 @@ export const apiData = {
   },
 
   async deleteUser(idOrEmail: string | number): Promise<void> {
-    if (isPhpBackendActive()) {
+    if (isPhpModuleEnabled('auth')) {
       const res = await apiEliminarUtilizador(idOrEmail);
       if (!res.success) {
         throw new Error(res.message || 'Erro ao eliminar utilizador no servidor PHP.');
@@ -1069,6 +1091,12 @@ export const apiData = {
   // CONTADORES ESTATÍSTICOS DA HOME ("O Cacuaco em Números")
   // --------------------------------------------------------------------------
   getLiveStatistics(): StatisticItem[] {
+    if (isPhpModuleEnabled('estatisticas')) {
+      const phpStats = getCachedPhpEstatisticas();
+      if (phpStats) {
+        return mapPhpEstatisticasToCards(phpStats, getStoredStatisticsConfig()) as StatisticItem[];
+      }
+    }
     const totalEscolas = state.escolas.length > 0 ? state.escolas.length : getStoredSchools().length;
     const totalHospitais = state.healthFacilities.length > 0 ? state.healthFacilities.length : getStoredHealthFacilities().length;
     
