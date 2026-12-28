@@ -60,8 +60,12 @@ try {
 
     $estadoAtual = (string)$prot['estado'];
     $novoEstado = isset($input['estado']) ? trim((string)$input['estado']) : $estadoAtual;
-    $novaDirecaoId = array_key_exists('direcao_destino_id', $input)
-        ? ($input['direcao_destino_id'] !== null && $input['direcao_destino_id'] !== '' ? (int)$input['direcao_destino_id'] : null)
+    $rawDir = array_key_exists('direcao_destino_id', $input)
+        ? $input['direcao_destino_id']
+        : (array_key_exists('direcao_atual_id', $input) ? $input['direcao_atual_id'] : null);
+    $hasDirUpdate = array_key_exists('direcao_destino_id', $input) || array_key_exists('direcao_atual_id', $input);
+    $novaDirecaoId = $hasDirUpdate
+        ? ($rawDir !== null && $rawDir !== '' ? (int)$rawDir : null)
         : ($prot['direcao_atual_id'] !== null ? (int)$prot['direcao_atual_id'] : null);
     $resposta = array_key_exists('resposta_final', $input) ? trim((string)$input['resposta_final']) : null;
     $nota = trim((string)($input['nota'] ?? ''));

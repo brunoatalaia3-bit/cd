@@ -9,6 +9,7 @@ import { getStoredAlerts, getStoredNews, ExtendedNewsItem, ExtendedAlertItem, sy
 import { apiListarNoticias, apiGetEstatisticas } from '../services/apiConfig';
 import { useMunicipalStats } from '../services/apiData';
 import { sanitizarUrlImagem } from '../utils/imageOptimizer';
+import { SafeImage } from '../components/common/SafeImage';
 import { StatisticItem } from '../types';
 
 export const Home: React.FC = () => {
@@ -38,7 +39,7 @@ export const Home: React.FC = () => {
       const res = await apiListarNoticias(1, 20);
       if (res && res.itens && Array.isArray(res.itens) && res.itens.length > 0) {
         const mapped: ExtendedNewsItem[] = res.itens.map((n: any) => {
-          const img = sanitizarUrlImagem(n.imagem, '/IMG-20260703-WA0032.webp');
+          const img = sanitizarUrlImagem(n.imagem, '');
           return {
             id: String(n.id),
             title: n.titulo,
@@ -254,17 +255,13 @@ export const Home: React.FC = () => {
             {/* Modal Body Scroll */}
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
               {selectedNews.image && (
-                <div className="rounded-xl overflow-hidden border border-slate-200 shadow-xs max-h-72 w-full bg-slate-100">
-                  <img 
-                    src={selectedNews.image} 
-                    alt={selectedNews.title} 
-                    loading="lazy"
-                    decoding="async"
-                    className="w-full h-full object-cover" 
-                    onError={(e) => {
-                      e.currentTarget.onerror = null;
-                      e.currentTarget.src = '/IMG-20260703-WA0032.webp';
-                    }}
+                <div className="rounded-xl overflow-hidden border border-slate-200 shadow-xs max-h-72 h-56 w-full bg-slate-100">
+                  <SafeImage
+                    src={selectedNews.image}
+                    alt={selectedNews.title}
+                    fallbackType="image"
+                    className="w-full h-full object-cover"
+                    iconClassName="w-10 h-10"
                   />
                 </div>
               )}

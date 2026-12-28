@@ -8,6 +8,7 @@ import { UnidadeSaudeDetalhada, VisibilidadeTipo } from '../../data/direcoesData
 import { getDefaultCategoryPhotos } from '../../data/municipalStore';
 import { getDefaultDirectorPhoto } from '../../data/direcoesEntidadesData';
 import { FotoUploadField } from '../common/FotoUploadField';
+import { SafeImage } from '../common/SafeImage';
 
 interface AdminSaudeDetalheModalProps {
   unidade: UnidadeSaudeDetalhada;
@@ -485,12 +486,15 @@ export const AdminSaudeDetalheModal: React.FC<AdminSaudeDetalheModalProps> = ({
 
                     {/* Card do Director */}
                     <div className="flex items-center gap-3 bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
-                      <img 
-                        src={(currentUnidade as any).director?.fotoUrl || (currentUnidade as any).director?.foto || (currentUnidade as any).responsavel?.fotoUrl || (currentUnidade as any).responsavel?.foto || (currentUnidade as any).fotoUrl || getDefaultDirectorPhoto(0)}
-                        alt="Director"
-                        className="w-12 h-12 rounded-full object-cover border-2 border-teal-600 shrink-0 shadow-xs"
-                        onError={(e) => { (e.target as HTMLImageElement).src = getDefaultDirectorPhoto(0); }}
-                      />
+                      <div className="w-12 h-12 rounded-full overflow-hidden border-2 border-teal-600 shrink-0 shadow-xs bg-slate-100">
+                        <SafeImage
+                          src={(currentUnidade as any).director?.fotoUrl || (currentUnidade as any).director?.foto || (currentUnidade as any).responsavel?.fotoUrl || (currentUnidade as any).responsavel?.foto || (currentUnidade as any).fotoUrl}
+                          alt="Director"
+                          fallbackType="person"
+                          className="w-full h-full object-cover"
+                          iconClassName="w-5 h-5"
+                        />
+                      </div>
                       <div className="min-w-0">
                         <span className="text-[9px] font-black uppercase text-teal-700 block">Director da Instituição</span>
                         <p className="font-bold text-slate-900 text-xs truncate">{(currentUnidade as any).director?.nome || currentUnidade.responsavel.nome}</p>
@@ -743,34 +747,30 @@ export const AdminSaudeDetalheModal: React.FC<AdminSaudeDetalheModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Fotografias da Infraestrutura (Mínimo 2 Fotos) */}
+                  {/* Fotografias da Infraestrutura */}
                   {(() => {
-                    const defaultPhotos = getDefaultCategoryPhotos('hospital');
-                    const infraFotos = (currentUnidade.fotos && currentUnidade.fotos.length >= 2)
-                      ? currentUnidade.fotos
-                      : (currentUnidade.fotos && currentUnidade.fotos.length === 1)
-                        ? [currentUnidade.fotos[0], defaultPhotos[1] || defaultPhotos[0]]
-                        : [defaultPhotos[0] || '/hospital_geral_cacuaco_1783077288761.jpg', defaultPhotos[1] || '/hospital_geral_cacuaco_1783077288761.jpg'];
+                    const infraFotos = Array.isArray(currentUnidade.fotos) ? currentUnidade.fotos.filter(Boolean) : [];
 
                     return (
                       <div className="space-y-2 pt-2 border-t border-slate-200">
                         <div className="flex items-center justify-between">
                           <h5 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
                             <ImageIcon className="w-3.5 h-3.5 text-teal-700" />
-                            <span>Fotografias da Infraestrutura (Mínimo 2 Fotos)</span>
+                            <span>Fotografias da Infraestrutura</span>
                           </h5>
                           <span className="text-[10px] text-slate-500 font-semibold">
                             {infraFotos.length} registadas
                           </span>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          {infraFotos.slice(0, 2).map((f, i) => (
+                          {[0, 1].map((i) => (
                             <div key={i} className="rounded-xl overflow-hidden border border-slate-200 bg-slate-100 h-40 relative group">
-                              <img 
-                                src={f} 
+                              <SafeImage
+                                src={infraFotos[i]}
                                 alt={`Infraestrutura ${i + 1}`}
+                                fallbackType="building"
                                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                                onError={(e) => { (e.target as HTMLImageElement).src = defaultPhotos[i] || defaultPhotos[0]; }}
+                                iconClassName="w-8 h-8"
                               />
                               <span className="absolute bottom-2 left-2 px-2 py-0.5 bg-black/60 backdrop-blur-xs text-white text-[10px] font-bold rounded">
                                 Foto {i + 1}: {i === 0 ? 'Fachada Externa' : 'Instalações / Bloco Clínico'}

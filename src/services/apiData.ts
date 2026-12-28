@@ -71,6 +71,26 @@ import {
   FirestoreUsuario
 } from './firestoreService';
 import { isPhpBackendActive, phpRequest } from './phpApiClient';
+import { mapInstitutionFromPhp, mapNewsFromPhp, normalizePortalImageUrl } from './phpContracts';
+import {
+  apiListarInstituicoes,
+  apiCriarInstituicao,
+  apiEditarInstituicao,
+  apiEliminarInstituicao,
+  apiListarProtocolos,
+  apiConsultarProtocolo,
+  apiCriarProtocolo,
+  apiEditarProtocolo,
+  apiEliminarProtocolo,
+  apiListarNoticias,
+  apiCriarNoticia,
+  apiEditarNoticia,
+  apiEliminarNoticia,
+  apiListarUtilizadores,
+  apiCriarUtilizador,
+  apiEditarUtilizador,
+  apiEliminarUtilizador
+} from './apiConfig';
 
 const KEY_INSTITUICOES = 'cacuaco_instituicoes_unificadas_v2';
 const KEY_SCHOOLS = 'cacuaco_schools_data_prod_v1';
@@ -131,17 +151,7 @@ export function initializeRealtimeDataSync(): () => void {
           phpRequest<any[]>('noticias/listar.php', { skipAuth: false })
         ]);
         if (instRes.status === 'fulfilled' && Array.isArray(instRes.value?.data)) {
-          const docs = instRes.value.data.map((i: any) => ({
-            ...i,
-            id: String(i.id),
-            categoria: i.categoria_codigo || i.categoria || 'escola',
-            area_setorial: i.direcao_nome || i.area_setorial || '',
-            localizacao: {
-              distrito: i.distrito_nome || i.distrito || 'Sede',
-              bairro: i.bairro_nome || i.bairro || 'Vila Sede',
-              rua: i.endereco || i.rua || ''
-            }
-          })) as InstituicaoMunicipal[];
+          const docs = instRes.value.data.map(mapInstitutionFromPhp) as InstituicaoMunicipal[];
           state.instituicoes = docs;
           state.escolas = docs.filter(i => i.categoria === 'escola' || (i.area_setorial || '').toLowerCase().includes('educa')).map(normalizeEscola);
           state.healthFacilities = docs.filter(i => ['hospital', 'centro_saude', 'posto_saude'].includes(i.categoria) || (i.area_setorial || '').toLowerCase().includes('saúd')).map(normalizeHealthFacility);
@@ -150,20 +160,7 @@ export function initializeRealtimeDataSync(): () => void {
           window.dispatchEvent(new Event('municipal_health_changed'));
         }
         if (newsRes.status === 'fulfilled' && Array.isArray(newsRes.value?.data)) {
-          state.noticias = newsRes.value.data.map((n: any) => ({
-            id: String(n.id),
-            title: n.titulo || n.title || 'Notícia Oficial',
-            summary: n.resumo || n.summary || '',
-            content: n.conteudo || n.content || '',
-            category: n.categoria || n.category || 'Institucional',
-            image: n.imagem_url || n.imagem || '/adm_fernando_joao_1783077231745.webp',
-            imageUrl: n.imagem_url || n.imagem || '',
-            date: n.data_publicacao || n.criado_em || new Date().toISOString().split('T')[0],
-            featured: Boolean(n.destaque),
-            author: n.autor_nome || 'Gabinete de Comunicação Social e Imprensa',
-            status: n.estado === 'publicado' ? 'Publicado' : (n.estado || 'Rascunho'),
-            views: Number(n.visualizacoes) || 0
-          })) as ExtendedNewsItem[];
+          state.noticias = newsRes.value.data.map(mapNewsFromPhp) as ExtendedNewsItem[];
           window.dispatchEvent(new Event('municipal_news_changed'));
         }
         window.dispatchEvent(new Event('municipal_statistics_changed'));
@@ -291,17 +288,14 @@ export function initializeRealtimeDataSync(): () => void {
     const unsubNews = onSnapshot(collection(db, 'noticias'), (snapshot) => {
       const docs = snapshot.docs.map(d => {
         const data = d.data();
-        let img = data.image || data.imagem || '';
-        if (img && !img.startsWith('http') && !img.startsWith('/') && !img.startsWith('data:')) {
-          img = `https://cacuaco.gt.tc/${img.replace(/^\/+/, '')}`;
-        }
+        const img = normalizePortalImageUrl(data.image || data.imagem || '');
         return {
           id: d.id,
           title: data.title || data.titulo || 'Notícia Oficial',
           summary: data.summary || data.resumo || '',
           content: data.content || data.conteudo || '',
           category: data.category || data.categoria || 'Institucional',
-          image: img || '/adm_fernando_joao_1783077231745.webp',
+          image: img,
           imageUrl: img,
           date: data.date || data.data_publicacao || new Date().toISOString().split('T')[0],
           featured: Boolean(data.featured || data.destaque),
@@ -396,6 +390,15 @@ export const apiData = {
   // ESCOLAS
   // --------------------------------------------------------------------------
   async getSchools(): Promise<Escola[]> {
+    if (isPhpBackendActive()) {
+      const list = await apiListarInstituicoes();
+      const schools = list.filter(i =>
+        i.categoria === 'escola' ||
+        (i.area_setorial && i.area_setorial.toLowerCase().includes('educa'))
+      );
+      state.escolas = schools.map(normalizeEscola);
+      return state.escolas;
+    }
     if (state.escolas.length > 0) return state.escolas;
     try {
       const snap = await getDocs(collection(db, 'instituicoes'));
@@ -450,6 +453,27 @@ export const apiData = {
       approval_status: 'Publicado'
     };
 
+    if (isPhpBackendActive()) {
+      const isExistingNumeric = Boolean(school.id && /^\d+$/.test(String(school.id)));
+      if (isExistingNumeric) {
+        const res = await apiEditarInstituicao(instPayload);
+        if (!res.success) {
+          throw new Error(res.message || 'Erro ao atualizar escola no servidor PHP.');
+        }
+      } else {
+        const res = await apiCriarInstituicao(instPayload);
+        if (!res.sucesso) {
+          throw new Error(res.message || 'Erro ao criar escola no servidor PHP.');
+        }
+        if (res.id) {
+          normalized.id = String(res.id);
+        }
+      }
+      state.escolas = [normalized, ...state.escolas.filter(e => e.id !== normalized.id)];
+      notifySubscribers();
+      return normalized;
+    }
+
     // Gravar no Firestore
     await fsSalvarInstituicao(instPayload);
 
@@ -461,6 +485,15 @@ export const apiData = {
   },
 
   async deleteSchool(id: string): Promise<void> {
+    if (isPhpBackendActive()) {
+      const res = await apiEliminarInstituicao(id);
+      if (!res.success) {
+        throw new Error(res.message || 'Erro ao eliminar escola no servidor PHP.');
+      }
+      state.escolas = state.escolas.filter(e => e.id !== id);
+      notifySubscribers();
+      return;
+    }
     await fsEliminarInstituicao(id);
     state.escolas = state.escolas.filter(e => e.id !== id);
     notifySubscribers();
@@ -470,6 +503,17 @@ export const apiData = {
   // UNIDADES DE SAÚDE (HOSPITAIS E CENTROS MÉDICOS)
   // --------------------------------------------------------------------------
   async getHealthFacilities(): Promise<HealthFacility[]> {
+    if (isPhpBackendActive()) {
+      const list = await apiListarInstituicoes();
+      const health = list.filter(i =>
+        i.categoria === 'hospital' ||
+        i.categoria === 'centro_saude' ||
+        i.categoria === 'posto_saude' ||
+        (i.area_setorial && i.area_setorial.toLowerCase().includes('saúd'))
+      );
+      state.healthFacilities = health.map(normalizeHealthFacility);
+      return state.healthFacilities;
+    }
     if (state.healthFacilities.length > 0) return state.healthFacilities;
     try {
       const snap = await getDocs(collection(db, 'instituicoes'));
@@ -535,6 +579,27 @@ export const apiData = {
       approval_status: 'Publicado'
     };
 
+    if (isPhpBackendActive()) {
+      const isExistingNumeric = Boolean(facility.id && /^\d+$/.test(String(facility.id)));
+      if (isExistingNumeric) {
+        const res = await apiEditarInstituicao(instPayload);
+        if (!res.success) {
+          throw new Error(res.message || 'Erro ao atualizar unidade de saúde no servidor PHP.');
+        }
+      } else {
+        const res = await apiCriarInstituicao(instPayload);
+        if (!res.sucesso) {
+          throw new Error(res.message || 'Erro ao criar unidade de saúde no servidor PHP.');
+        }
+        if (res.id) {
+          normalized.id = String(res.id);
+        }
+      }
+      state.healthFacilities = [normalized, ...state.healthFacilities.filter(h => h.id !== normalized.id)];
+      notifySubscribers();
+      return normalized;
+    }
+
     await fsSalvarInstituicao(instPayload);
     state.healthFacilities = [normalized, ...state.healthFacilities.filter(h => h.id !== id)];
     notifySubscribers();
@@ -543,6 +608,15 @@ export const apiData = {
   },
 
   async deleteHealthFacility(id: string): Promise<void> {
+    if (isPhpBackendActive()) {
+      const res = await apiEliminarInstituicao(id);
+      if (!res.success) {
+        throw new Error(res.message || 'Erro ao eliminar unidade de saúde no servidor PHP.');
+      }
+      state.healthFacilities = state.healthFacilities.filter(h => h.id !== id);
+      notifySubscribers();
+      return;
+    }
     await fsEliminarInstituicao(id);
     state.healthFacilities = state.healthFacilities.filter(h => h.id !== id);
     notifySubscribers();
@@ -552,6 +626,11 @@ export const apiData = {
   // INSTITUIÇÕES UNIFICADAS (COMÉRCIO, MERCADOS, ARMAZÉNS, INFRAESTRUTURAS)
   // --------------------------------------------------------------------------
   async getInstituicoes(categoria?: string): Promise<InstituicaoMunicipal[]> {
+    if (isPhpBackendActive()) {
+      const list = await apiListarInstituicoes(categoria && categoria !== 'todas' ? categoria : '');
+      state.instituicoes = list;
+      return list;
+    }
     if (state.instituicoes.length > 0) {
       if (categoria && categoria !== 'todas') {
         return state.instituicoes.filter(i => i.categoria === categoria);
@@ -586,6 +665,27 @@ export const apiData = {
       approval_status: inst.approval_status || 'Publicado'
     };
 
+    if (isPhpBackendActive()) {
+      const isExistingNumeric = Boolean(inst.id && /^\d+$/.test(String(inst.id)));
+      if (isExistingNumeric) {
+        const res = await apiEditarInstituicao(payload);
+        if (!res.success) {
+          throw new Error(res.message || 'Erro ao atualizar instituição no servidor PHP.');
+        }
+      } else {
+        const res = await apiCriarInstituicao(payload);
+        if (!res.sucesso) {
+          throw new Error(res.message || 'Erro ao criar instituição no servidor PHP.');
+        }
+        if (res.id) {
+          payload.id = String(res.id);
+        }
+      }
+      state.instituicoes = [payload as InstituicaoMunicipal, ...state.instituicoes.filter(i => i.id !== payload.id)];
+      notifySubscribers();
+      return payload as InstituicaoMunicipal;
+    }
+
     await fsSalvarInstituicao(payload);
     state.instituicoes = [payload as InstituicaoMunicipal, ...state.instituicoes.filter(i => i.id !== id)];
     notifySubscribers();
@@ -594,6 +694,15 @@ export const apiData = {
   },
 
   async deleteInstituicao(id: string): Promise<void> {
+    if (isPhpBackendActive()) {
+      const res = await apiEliminarInstituicao(id);
+      if (!res.success) {
+        throw new Error(res.message || 'Erro ao eliminar instituição no servidor PHP.');
+      }
+      state.instituicoes = state.instituicoes.filter(i => i.id !== id);
+      notifySubscribers();
+      return;
+    }
     await fsEliminarInstituicao(id);
     state.instituicoes = state.instituicoes.filter(i => i.id !== id);
     notifySubscribers();
@@ -603,11 +712,19 @@ export const apiData = {
   // PROTOCOLOS DOS MUNÍCIPES
   // --------------------------------------------------------------------------
   async getProtocols(): Promise<CitizenProtocol[]> {
+    if (isPhpBackendActive()) {
+      const list = await apiListarProtocolos();
+      state.protocolos = list as CitizenProtocol[];
+      return state.protocolos;
+    }
     if (state.protocolos.length > 0) return state.protocolos;
     return getStoredProtocols();
   },
 
   async consultProtocol(numeroOuBiOuTel: string): Promise<CitizenProtocol | null> {
+    if (isPhpBackendActive()) {
+      return (await apiConsultarProtocolo(numeroOuBiOuTel)) as CitizenProtocol | null;
+    }
     const queryStr = numeroOuBiOuTel.trim().toLowerCase();
     const cleanNoDash = queryStr.replace(/[^a-z0-9]/g, '');
 
@@ -640,6 +757,41 @@ export const apiData = {
   },
 
   async createProtocol(data: Omit<CitizenProtocol, 'id' | 'dataSubmissao'> & { id?: string }): Promise<CitizenProtocol> {
+    if (isPhpBackendActive()) {
+      const res = await apiCriarProtocolo({
+        cidadao_nome: data.cidadaoNome,
+        cidadao_email: data.cidadaoEmail,
+        cidadao_telefone: data.cidadaoTelefone,
+        bi: data.bi,
+        distrito: data.distrito,
+        bairro: data.bairro,
+        tipo_pedido: data.tipoPedido,
+        categoria: data.categoria,
+        prioridade: data.prioridade,
+        assunto: data.assunto,
+        descricao: data.mensagem,
+        canalOrigem: data.canalOrigem,
+        conselhoAlvo: data.conselhoAlvo,
+        direcaoDestinoId: data.direcaoDestinoId,
+        setorResponsavel: data.setorResponsavel
+      });
+      if (!res.sucesso) {
+        throw new Error(res.message || 'Erro ao criar protocolo no servidor PHP.');
+      }
+      const created: CitizenProtocol = {
+        ...data,
+        id: String(res.id || res.numeroProtocolo || ''),
+        protocolo: res.numeroProtocolo || data.protocolo || String(res.id || ''),
+        dataSubmissao: new Date().toLocaleString('pt-PT'),
+        status: data.status || 'Recebido',
+        setorResponsavel: data.setorResponsavel || 'Atendimento Geral ao Munícipe',
+        historicoTramitacao: data.historicoTramitacao || []
+      };
+      state.protocolos = [created, ...state.protocolos];
+      notifySubscribers();
+      return created;
+    }
+
     const randNum = Math.floor(100000 + Math.random() * 900000);
     const numProtocolo = data.protocolo || `PROT-2026-${randNum}`;
     const payload: FirestoreProtocolo = {
@@ -668,12 +820,36 @@ export const apiData = {
   },
 
   async updateProtocol(id: string, updates: Partial<CitizenProtocol>): Promise<void> {
+    if (isPhpBackendActive()) {
+      const res = await apiEditarProtocolo({
+        id,
+        status: updates.status,
+        respostaOficial: updates.respostaOficial,
+        direcaoDestinoId: updates.direcaoDestinoId,
+        setorResponsavel: updates.setorResponsavel
+      });
+      if (!res.success) {
+        throw new Error(res.message || 'Erro ao atualizar protocolo no servidor PHP.');
+      }
+      state.protocolos = state.protocolos.map(p => p.id === id ? { ...p, ...updates } : p);
+      notifySubscribers();
+      return;
+    }
     await fsAtualizarProtocolo(id, updates as Partial<FirestoreProtocolo>);
     state.protocolos = state.protocolos.map(p => p.id === id ? { ...p, ...updates } : p);
     notifySubscribers();
   },
 
   async deleteProtocol(id: string): Promise<void> {
+    if (isPhpBackendActive()) {
+      const res = await apiEliminarProtocolo(id);
+      if (!res.success) {
+        throw new Error(res.message || 'Erro ao eliminar protocolo no servidor PHP.');
+      }
+      state.protocolos = state.protocolos.filter(p => p.id !== id);
+      notifySubscribers();
+      return;
+    }
     await fsEliminarProtocolo(id);
     state.protocolos = state.protocolos.filter(p => p.id !== id);
     notifySubscribers();
@@ -683,12 +859,33 @@ export const apiData = {
   // NOTÍCIAS MUNICIPAIS
   // --------------------------------------------------------------------------
   async getNews(): Promise<ExtendedNewsItem[]> {
+    if (isPhpBackendActive()) {
+      const { itens } = await apiListarNoticias(1, 100);
+      state.noticias = itens as ExtendedNewsItem[];
+      return state.noticias;
+    }
     if (state.noticias.length > 0) return state.noticias;
     return getStoredNews(false);
   },
 
   async saveNews(newsItem: Partial<ExtendedNewsItem> & { title: string }): Promise<string> {
     const rawAny = newsItem as any;
+    if (isPhpBackendActive()) {
+      const isExistingNumeric = Boolean(newsItem.id && /^\d+$/.test(String(newsItem.id)));
+      if (isExistingNumeric) {
+        const res = await apiEditarNoticia(newsItem);
+        if (!res.success) {
+          throw new Error(res.message || 'Erro ao atualizar notícia no servidor PHP.');
+        }
+        return String(newsItem.id);
+      }
+      const res = await apiCriarNoticia(newsItem);
+      if (!res.sucesso) {
+        throw new Error(res.message || 'Erro ao criar notícia no servidor PHP.');
+      }
+      return String(res.id ?? '');
+    }
+
     const payload: FirestoreNoticia = {
       id: newsItem.id,
       title: newsItem.title,
@@ -707,6 +904,15 @@ export const apiData = {
   },
 
   async deleteNews(id: string): Promise<void> {
+    if (isPhpBackendActive()) {
+      const res = await apiEliminarNoticia(id);
+      if (!res.success) {
+        throw new Error(res.message || 'Erro ao eliminar notícia no servidor PHP.');
+      }
+      state.noticias = state.noticias.filter(n => n.id !== id);
+      notifySubscribers();
+      return;
+    }
     await fsEliminarNoticia(id);
     state.noticias = state.noticias.filter(n => n.id !== id);
     notifySubscribers();
@@ -716,6 +922,11 @@ export const apiData = {
   // UTILIZADORES / CONTAS DE ACESSO (FIRESTORE REALTIME COMO FONTE DA VERDADE)
   // --------------------------------------------------------------------------
   async getUsers(): Promise<UserAccountItem[]> {
+    if (isPhpBackendActive()) {
+      const users = await apiListarUtilizadores();
+      state.usuarios = users as UserAccountItem[];
+      return state.usuarios;
+    }
     if (state.usuarios.length > 0) return state.usuarios;
     try {
       const snap = await getDocs(collection(db, 'usuarios'));
@@ -758,6 +969,28 @@ export const apiData = {
   },
 
   async saveUser(user: Partial<UserAccountItem> & { nome: string; email: string }): Promise<UserAccountItem> {
+    if (isPhpBackendActive()) {
+      const isExistingNumeric = Boolean(user.id && /^\d+$/.test(String(user.id)));
+      if (isExistingNumeric) {
+        const res = await apiEditarUtilizador(user);
+        if (!res.success) {
+          throw new Error(res.message || 'Erro ao atualizar utilizador no servidor PHP.');
+        }
+        const updated = { ...user, id: user.id! } as UserAccountItem;
+        state.usuarios = state.usuarios.map(u => String(u.id) === String(user.id) ? { ...u, ...updated } : u);
+        notifySubscribers();
+        return updated;
+      }
+      const res = await apiCriarUtilizador(user);
+      if (!res.sucesso) {
+        throw new Error(res.message || 'Erro ao criar utilizador no servidor PHP.');
+      }
+      const created = { ...user, id: res.id || user.id || '' } as UserAccountItem;
+      state.usuarios = [created, ...state.usuarios];
+      notifySubscribers();
+      return created;
+    }
+
     const cleanEmail = user.email.toLowerCase().trim();
     const id = user.id ? String(user.id) : `user_${cleanEmail.replace(/[^a-z0-9_-]/g, '_')}`;
     const normalizedNivel = ((user.nivel as string) === 'gestor_conteudo' ? 'admin_plataforma' : (user.nivel || 'operador')) as any;
@@ -795,6 +1028,15 @@ export const apiData = {
   },
 
   async updateUser(id: string | number, updates: Partial<UserAccountItem>): Promise<void> {
+    if (isPhpBackendActive()) {
+      const res = await apiEditarUtilizador({ ...updates, id });
+      if (!res.success) {
+        throw new Error(res.message || 'Erro ao atualizar utilizador no servidor PHP.');
+      }
+      state.usuarios = state.usuarios.map(u => String(u.id) === String(id) ? { ...u, ...updates } : u);
+      notifySubscribers();
+      return;
+    }
     const current = state.usuarios.find(u => String(u.id) === String(id) || (updates.email && u.email === updates.email.toLowerCase().trim()));
     if (!current) {
       if (updates.nome && updates.email) {
@@ -807,6 +1049,16 @@ export const apiData = {
   },
 
   async deleteUser(idOrEmail: string | number): Promise<void> {
+    if (isPhpBackendActive()) {
+      const res = await apiEliminarUtilizador(idOrEmail);
+      if (!res.success) {
+        throw new Error(res.message || 'Erro ao eliminar utilizador no servidor PHP.');
+      }
+      const raw = String(idOrEmail).toLowerCase().trim();
+      state.usuarios = state.usuarios.filter(u => String(u.id) !== raw && u.email.toLowerCase().trim() !== raw);
+      notifySubscribers();
+      return;
+    }
     await fsEliminarUtilizador(idOrEmail);
     const raw = String(idOrEmail).toLowerCase().trim();
     state.usuarios = state.usuarios.filter(u => String(u.id) !== raw && u.email.toLowerCase().trim() !== raw);

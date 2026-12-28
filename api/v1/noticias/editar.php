@@ -43,6 +43,11 @@ try {
         $updates[] = 'destaque = :destaque';
         $params[':destaque'] = !empty($input['destaque']) ? 1 : 0;
     }
+    if (array_key_exists('imagem_capa_doc_id', $input) || array_key_exists('imagem_doc_id', $input)) {
+        $rawDoc = $input['imagem_capa_doc_id'] ?? $input['imagem_doc_id'];
+        $updates[] = 'imagem_capa_doc_id = :img_doc_id';
+        $params[':img_doc_id'] = ($rawDoc !== null && $rawDoc !== '' && (int)$rawDoc > 0) ? (int)$rawDoc : null;
+    }
     if (array_key_exists('estado', $input)) {
         $novoEstado = trim((string)$input['estado']);
         if (!in_array($novoEstado, ['rascunho', 'em_revisao', 'publicado', 'arquivado'], true)) {

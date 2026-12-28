@@ -41,9 +41,11 @@ try {
     }
 
     $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '_', (string)$doc['nome_original']) ?: ('documento.' . $doc['extensao']);
+    $isInlineImage = strpos((string)$doc['mime_type'], 'image/') === 0 && ($doc['visibilidade'] === 'publico' || ($_GET['inline'] ?? '') === '1');
+    $disposition = $isInlineImage ? 'inline' : 'attachment';
     header('Content-Type: ' . $doc['mime_type']);
     header('Content-Length: ' . filesize($fullPath));
-    header('Content-Disposition: attachment; filename="' . $safeName . '"');
+    header('Content-Disposition: ' . $disposition . '; filename="' . $safeName . '"');
     header('X-Content-Type-Options: nosniff');
     readfile($fullPath);
     exit;

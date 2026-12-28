@@ -51,6 +51,7 @@ import {
   apiEliminarEvento,
   apiListarComunicados,
   apiSalvarComunicado,
+  apiMarcarComunicadoLido,
   apiEliminarComunicado,
   apiListarCadastramentos,
   apiSalvarCadastramento,
@@ -69,6 +70,7 @@ import {
   isPhpEnvironmentActive 
 } from '../services/apiConfig';
 import { fsSalvarConfiguracao, fsSubscreverConfiguracao } from '../services/firestoreService';
+import { isPhpBackendActive } from '../services/phpApiClient';
 import { sanitizarUrlImagem } from '../utils/imageOptimizer';
 import { gerarPdfDataUrl, converterProtocoloParaPdfOptions } from '../utils/pdfDocumentGenerator';
 import { deduplicateProtocols, getProtocolDeduplicationKey } from '../utils/protocolDeduplication';
@@ -793,15 +795,11 @@ export const getStoredInstituicoes = (): InstituicaoMunicipal[] => {
     return _memoryCachedInstituicoes;
   }
 
-  const ensureMinPhotos = (list: InstituicaoMunicipal[]): InstituicaoMunicipal[] => {
+  const sanitizeImages = (list: InstituicaoMunicipal[]): InstituicaoMunicipal[] => {
     return list.map(inst => {
-      const defaultPhotos = getDefaultCategoryPhotos(inst.categoria);
-      let currentImgs = inst.imagens && inst.imagens.length > 0 ? [...inst.imagens] : [];
-      if (currentImgs.length === 0) {
-        currentImgs = defaultPhotos;
-      } else if (currentImgs.length === 1) {
-        currentImgs.push(defaultPhotos[1]);
-      }
+      const currentImgs = (Array.isArray(inst.imagens) ? inst.imagens : [])
+        .map(img => sanitizarUrlImagem(img, ''))
+        .filter(Boolean);
       return { ...inst, imagens: currentImgs };
     });
   };
@@ -811,7 +809,7 @@ export const getStoredInstituicoes = (): InstituicaoMunicipal[] => {
     if (stored) {
       const parsed = JSON.parse(stored);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        const result = ensureMinPhotos(parsed);
+        const result = sanitizeImages(parsed);
         _memoryCachedInstituicoes = result;
         return result;
       }
@@ -861,7 +859,7 @@ export const getStoredInstituicoes = (): InstituicaoMunicipal[] => {
     approval_status: 'Publicado'
   }));
 
-  const fallback = ensureMinPhotos(initialList.length > 0 ? initialList : INSTITUICOES_INICIAIS);
+  const fallback = sanitizeImages(initialList.length > 0 ? initialList : INSTITUICOES_INICIAIS);
   _memoryCachedInstituicoes = fallback;
   return fallback;
 };
@@ -871,12 +869,26 @@ export const saveInstituicoesList = (list: InstituicaoMunicipal[]): void => {
   const oldMap = new Map(oldList.map(i => [i.id, i]));
   const newMap = new Map(list.map(i => [i.id, i]));
 
+  const notifyWriteResult = (res: { success?: boolean; message?: string } | undefined, operacao: string) => {
+    if (isPhpBackendActive() && res && res.success === false) {
+      console.warn(`Falha ao ${operacao} instituição na API PHP:`, res.message);
+      window.dispatchEvent(new CustomEvent('municipal_api_error', {
+        detail: { modulo: 'instituicoes', message: res.message || `Falha ao ${operacao} instituição no servidor.` }
+      }));
+    }
+  };
+
   // Detect added or edited
   list.forEach(item => {
     const oldItem = oldMap.get(item.id);
     if (!oldItem) {
       // Nova
-      apiCriarInstituicao(item).catch(e => console.warn('Erro ao criar instituição remota:', e));
+      apiCriarInstituicao(item)
+        .then(res => notifyWriteResult(res, 'criar'))
+        .catch(e => {
+          console.warn('Erro ao criar instituição remota:', e);
+          notifyWriteResult({ success: false, message: e?.message }, 'criar');
+        });
     } else if (
       oldItem.nome !== item.nome ||
       oldItem.categoria !== item.categoria ||
@@ -897,14 +909,24 @@ export const saveInstituicoesList = (list: InstituicaoMunicipal[]): void => {
       JSON.stringify(oldItem.estatisticas) !== JSON.stringify(item.estatisticas)
     ) {
       // Editada
-      apiEditarInstituicao(item).catch(e => console.warn('Erro ao editar instituição remota:', e));
+      apiEditarInstituicao(item)
+        .then(res => notifyWriteResult(res, 'editar'))
+        .catch(e => {
+          console.warn('Erro ao editar instituição remota:', e);
+          notifyWriteResult({ success: false, message: e?.message }, 'editar');
+        });
     }
   });
 
   // Detect deleted
   oldList.forEach(item => {
     if (!newMap.has(item.id)) {
-      apiEliminarInstituicao(item.id).catch(e => console.warn('Erro ao eliminar instituição remota:', e));
+      apiEliminarInstituicao(item.id)
+        .then(res => notifyWriteResult(res, 'eliminar'))
+        .catch(e => {
+          console.warn('Erro ao eliminar instituição remota:', e);
+          notifyWriteResult({ success: false, message: e?.message }, 'eliminar');
+        });
     }
   });
 
@@ -962,14 +984,8 @@ export const normalizeEscola = (raw: any): Escola => {
     imgs.unshift(raw.foto_url);
   }
   imgs = imgs
-    .map((img: string) => sanitizarUrlImagem(img, defaultPhotos[0]))
+    .map((img: string) => sanitizarUrlImagem(img, ''))
     .filter(Boolean);
-
-  if (imgs.length === 0) {
-    imgs = defaultPhotos;
-  } else if (imgs.length === 1) {
-    imgs.push(defaultPhotos[1]);
-  }
 
   const rawDirectorNome =
     raw.director?.nome ||
@@ -986,13 +1002,14 @@ export const normalizeEscola = (raw: any): Escola => {
     (Array.isArray(raw.coordenadores) && raw.coordenadores[0]?.cargo ? raw.coordenadores[0].cargo : '') ||
     'Director Geral';
 
-  const rawDirectorFoto =
+  const rawDirectorFoto = sanitizarUrlImagem(
     raw.director?.fotoUrl ||
     raw.director?.foto ||
     raw.foto_director_url ||
     raw.directorFoto ||
-    (Array.isArray(raw.coordenadores) && raw.coordenadores[0]?.foto ? raw.coordenadores[0].foto : '') ||
-    getDefaultDirectorPhoto(0);
+    (Array.isArray(raw.coordenadores) && raw.coordenadores[0]?.foto ? raw.coordenadores[0].foto : ''),
+    ''
+  );
 
   const coordRaw = Array.isArray(raw.coordenadores) && raw.coordenadores.length > 0
     ? raw.coordenadores.map((c: any, idx: number) => ({
@@ -1398,14 +1415,8 @@ export const normalizeHealthFacility = (raw: any): HealthFacility => {
     rawImgs.unshift(raw.foto_url);
   }
   rawImgs = rawImgs
-    .map((img: string) => sanitizarUrlImagem(img, defaultSaudeFotos[0]))
+    .map((img: string) => sanitizarUrlImagem(img, ''))
     .filter(Boolean);
-
-  if (rawImgs.length === 0) {
-    rawImgs = defaultSaudeFotos;
-  } else if (rawImgs.length === 1) {
-    rawImgs.push(defaultSaudeFotos[1]);
-  }
 
   let servicos = raw.services || raw.cursos_ou_servicos || [];
   if (typeof servicos === 'string') {
@@ -6288,10 +6299,18 @@ export const markAllSmsAsRead = (): void => {
   try {
     const list = getStoredComunicadosInstitucionais();
     let changed = false;
+    const phpMode = isPhpBackendActive();
     const updated = list.map(item => {
       if (!item.lido) {
         changed = true;
-        apiSalvarComunicado({ ...item, lido: true }).catch(() => {});
+        if (phpMode) {
+          const destId = Number((item as any).meuDestinatarioId || 0);
+          if (destId > 0) {
+            apiMarcarComunicadoLido(destId, 'lido').catch(() => {});
+          }
+        } else {
+          apiSalvarComunicado({ ...item, lido: true }).catch(() => {});
+        }
         return { ...item, lido: true };
       }
       return item;

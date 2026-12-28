@@ -9,7 +9,8 @@
  * 5. Presets dimensionais contextuais para notícias, banners, galerias, instituições e avatares.
  */
 
-import { API_BASE_URL } from '../services/apiConfig';
+import { isPhpBackendActive, phpUploadDocument, getDocumentoDownloadUrl } from '../services/phpApiClient';
+import { normalizePortalImageUrl } from '../services/phpContracts';
 
 export type ImagePresetType = 
   | 'noticia'
@@ -107,6 +108,8 @@ export interface OptimizedImageResult {
   reducaoPercentual: number;
   formato: string;
   blob?: Blob;
+  docId?: number;
+  uuid?: string;
 }
 
 /**
@@ -245,46 +248,8 @@ export async function comprimirArquivoParaDataUrl(
  * Sanitiza URLs de imagens para evitar que referências efêmeras "blob:" quebrem no reload ou no InfinityFree
  */
 export function sanitizarUrlImagem(url: string | undefined | null, fallback = ''): string {
-  if (!url || typeof url !== 'string') return fallback;
-  const limpa = url.trim();
-  if (limpa.startsWith('blob:')) {
-    // Referência de memória efêmera que expirou
-    return fallback;
-  }
-  // Se for DataURL (data:image/...) é upload direto persistido em WebP
-  if (limpa.startsWith('data:image/')) {
-    return limpa;
-  }
-  // Se for URL externa absoluta (http/https), rejeitar ligações remotas externas
-  if (limpa.startsWith('http://') || limpa.startsWith('https://')) {
-    try {
-      if (typeof window !== 'undefined') {
-        const parsed = new URL(limpa);
-        // Se pertencer ao próprio host local/servidor
-        if (parsed.origin === window.location.origin) {
-          return parsed.pathname;
-        }
-      }
-    } catch {}
-    // URL externa rejeitada (não utilizar imagens remotas)
-    return fallback;
-  }
-  // Corrigir referências legadas a /src/assets/images/ ou src/assets/images/
-  if (limpa.startsWith('/src/assets/images/')) {
-    return limpa.replace('/src/assets/images/', '/');
-  }
-  if (limpa.startsWith('src/assets/images/')) {
-    return '/' + limpa.replace('src/assets/images/', '');
-  }
-  // Se for caminho em uploads/ sem barra inicial, adicionar a barra / para não quebrar em rotas aninhadas
-  if (limpa.startsWith('uploads/')) {
-    return '/' + limpa;
-  }
-  // Qualquer outro caminho relativo local sem barra
-  if (!limpa.startsWith('/') && !limpa.startsWith('.')) {
-    return '/' + limpa;
-  }
-  return limpa;
+  const normalized = normalizePortalImageUrl(url);
+  return normalized || fallback;
 }
 
 /**
@@ -313,15 +278,46 @@ export async function uploadImagemOtimizada(
   // 1. Otimização instantânea no cliente (reduz de Megabytes para ~20-35KB)
   const { blob, largura, altura } = await comprimirParaWebP(file, maxWidth, maxHeight, qualidade);
   const tamanhoOtimizado = blob.size;
-  const reducaoPercentual = tamanhoOriginal > 0 
+  const reducaoPercentual = tamanhoOriginal > 0
     ? Math.max(0, Math.round(((tamanhoOriginal - tamanhoOtimizado) / tamanhoOriginal) * 100))
     : 0;
 
-  // Converte para DataURL permanente leve (funciona 100% offline, em qualquer domínio e sem quebrar)
+  // 2. Em modo PHP/MySQL: envia o binário WebP para o servidor PHP guardar em disco e registar metadados no MySQL
+  if (isPhpBackendActive()) {
+    const ext = blob.type === 'image/jpeg' ? 'jpg' : 'webp';
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'imagem';
+    const optimizedFile = new File([blob], `${baseName}.${ext}`, { type: blob.type || 'image/webp' });
+    const uploadRes = await phpUploadDocument(optimizedFile, {
+      visibilidade: 'publico',
+      categoria_doc: config.subpasta
+    });
+    const uuid = uploadRes.data?.uuid_publico;
+    const downloadUrl =
+      uploadRes.data?.download_url ||
+      (uuid ? `${getDocumentoDownloadUrl(uuid)}&inline=1` : '');
+
+    if (!downloadUrl) {
+      throw new Error('O servidor PHP não devolveu a referência do ficheiro carregado.');
+    }
+
+    return {
+      url: downloadUrl,
+      caminho: downloadUrl,
+      largura,
+      altura,
+      tamanhoOriginal,
+      tamanhoOtimizado,
+      reducaoPercentual,
+      formato: ext,
+      blob,
+      docId: uploadRes.data?.id,
+      uuid
+    };
+  }
+
+  // 3. Em modo Firebase / transição local: converte para DataURL WebP compacta
   const dataUrl = await blobToDataUrl(blob);
 
-  // IMPORTANTE: Retorna a DataURL WebP leve e permanente tanto em 'url' como em 'caminho'.
-  // Garante que o componente nunca tente carregar um caminho inexistente 404!
   return {
     url: dataUrl,
     caminho: dataUrl,

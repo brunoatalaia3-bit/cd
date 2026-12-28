@@ -135,12 +135,18 @@ try {
     logAudit($db, $user['id'], 'DOCUMENTO_ENVIADO', 'documentos', 'documentos', $docId, "Upload seguro ({$mimeType}, {$sizeBytes} bytes).");
     $db->commit();
 
+    $nomeOriginal = substr(basename((string)$file['name']), 0, 255);
+    $inlineSuffix = strpos($mimeType, 'image/') === 0 && $visibilidade === 'publico' ? '&inline=1' : '';
     sendJsonResponse(true, 'Ficheiro enviado com sucesso.', [
-        'id'           => $docId,
-        'uuid_publico' => $uuid,
-        'mime_type'    => $mimeType,
-        'tamanho'      => $sizeBytes,
-        'visibilidade' => $visibilidade,
+        'id'              => $docId,
+        'uuid_publico'    => $uuid,
+        'nome_original'   => $nomeOriginal,
+        'mime_type'       => $mimeType,
+        'tamanho'         => $sizeBytes,
+        'tamanho_bytes'   => $sizeBytes,
+        'checksum_sha256' => $checksum,
+        'visibilidade'    => $visibilidade,
+        'download_url'    => '/api/v1/documentos/download.php?uuid=' . urlencode($uuid) . $inlineSuffix,
     ], 201);
 } catch (Throwable $e) {
     @unlink($destinoFinal);

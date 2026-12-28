@@ -33,6 +33,7 @@ import { FotoUploadField } from './common/FotoUploadField';
 import { scrollToInvalidFormField } from '../utils/formValidation';
 import { otimizarDataUrlImagem } from '../utils/imageOptimizer';
 import { getDefaultDirectorPhoto, getDefaultDirecaoPhotos } from '../data/direcoesEntidadesData';
+import { SafeImage } from './common/SafeImage';
 import { usePagination } from '../hooks/usePagination';
 import { PaginationControls } from './common/PaginationControls';
 
@@ -1091,10 +1092,12 @@ export const HealthExplorer: React.FC<HealthExplorerProps> = ({
                   {/* Director da Instituição Badge */}
                   <div className="flex items-center gap-2 pt-1 border-t border-slate-100 text-xs">
                     <div className="w-5 h-5 rounded-full overflow-hidden bg-rose-100 shrink-0 border border-rose-200">
-                      <img 
-                        src={facility.foto_director_url || facility.foto_url || getDefaultDirectorPhoto(1)} 
-                        alt="Director da Unidade Hospitalar" 
-                        className="w-full h-full object-cover" 
+                      <SafeImage
+                        src={facility.foto_director_url || facility.foto_url}
+                        alt="Director da Unidade Hospitalar"
+                        fallbackType="person"
+                        className="w-full h-full object-cover"
+                        iconClassName="w-3 h-3"
                       />
                     </div>
                     <span className="text-[11px] font-bold text-slate-700">
@@ -1331,14 +1334,15 @@ export const HealthExplorer: React.FC<HealthExplorerProps> = ({
 
                   {/* Cartão do Director */}
                   <div className="bg-white border border-[#DEE2E6] p-5 rounded-xl flex flex-col sm:flex-row items-center gap-4 shadow-xs">
-                    <img 
-                      src={selectedFacility.foto_director_url || selectedFacility.foto_url || getDefaultDirectorPhoto(1)} 
-                      alt={selectedFacility.directorNome || 'Director da Unidade'} 
-                      className="w-20 h-20 rounded-xl object-cover border-2 border-rose-600/20 shadow-xs shrink-0"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).src = getDefaultDirectorPhoto(1);
-                      }}
-                    />
+                    <div className="w-20 h-20 rounded-xl overflow-hidden border-2 border-rose-600/20 shadow-xs shrink-0 bg-slate-100">
+                      <SafeImage
+                        src={selectedFacility.foto_director_url || selectedFacility.foto_url}
+                        alt={selectedFacility.directorNome || 'Director da Unidade'}
+                        fallbackType="person"
+                        className="w-full h-full object-cover"
+                        iconClassName="w-8 h-8"
+                      />
+                    </div>
                     <div className="space-y-1.5 text-center sm:text-left flex-1">
                       <span className="text-[10px] font-bold text-rose-700 uppercase tracking-wider block">
                         {selectedFacility.directorCargo || 'Director Geral e Clínico'}

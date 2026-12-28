@@ -18,9 +18,10 @@ import { getDefaultDirectorPhoto } from '../../data/direcoesEntidadesData';
 import { apiCriarInstituicao, apiEditarInstituicao, apiEliminarInstituicao } from '../../services/apiConfig';
 import { apiData } from '../../services/apiData';
 import { FotoUploadField } from '../common/FotoUploadField';
+import { SafeImage } from '../common/SafeImage';
 import { ProtocoloConfirmacaoModal } from '../common/ProtocoloConfirmacaoModal';
 import { CursoSelectorField, isNivelComCursos } from '../CursoSelectorField';
-import { comprimirArquivoParaDataUrl } from '../../utils/imageOptimizer';
+import { uploadImagemOtimizada } from '../../utils/imageOptimizer';
 import { usePagination } from '../../hooks/usePagination';
 import { PaginationControls } from '../common/PaginationControls';
 
@@ -128,12 +129,11 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
     setDirectorNome('');
     setDirectorCargo('Director Geral');
     setDirectorEstado('Em Exercício de Funções');
-    setDirectorFoto(getDefaultDirectorPhoto(0));
+    setDirectorFoto('');
     setProprietarioNome('');
-    const defaultPhotos = getDefaultCategoryPhotos('escola');
-    setFoto1(defaultPhotos[0] || '');
-    setFoto2(defaultPhotos[1] || '');
-    setFoto3(defaultPhotos[2] || '');
+    setFoto1('');
+    setFoto2('');
+    setFoto3('');
     setFoto1Input('');
     setFoto2Input('');
     setFoto3Input('');
@@ -145,7 +145,7 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
     setTelefone('+244 923 000 000');
     setEmail('');
     setHorario('07:30 - 17:30 (Segunda a Sexta-feira)');
-    setImagemCapa('/escola_visita_1783077261303.jpg');
+    setImagemCapa('');
     setStatusEstado('Ativa');
     setShowModal(true);
   };
@@ -165,15 +165,10 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
     setDirectorNome(escola.director?.nome || escola.responsavelNome || dir?.nome || '');
     setDirectorCargo(escola.director?.cargo || escola.responsavelCargo || dir?.cargo || 'Director Geral');
     setDirectorEstado(dir?.estado || 'Em Exercício de Funções');
-    setDirectorFoto(escola.director?.fotoUrl || escola.director?.foto || escola.fotoUrl || dir?.foto || getDefaultDirectorPhoto(0));
+    setDirectorFoto(escola.director?.fotoUrl || escola.director?.foto || escola.fotoUrl || dir?.foto || '');
     setProprietarioNome(escola.proprietarioNome || '');
 
-    const defaultPhotos = getDefaultCategoryPhotos('escola');
-    const existingPhotos = escola.imagens && escola.imagens.length >= 3 
-      ? escola.imagens 
-      : escola.imagens && escola.imagens.length === 2 
-      ? [escola.imagens[0], escola.imagens[1], defaultPhotos[2]] 
-      : defaultPhotos;
+    const existingPhotos = Array.isArray(escola.imagens) ? escola.imagens.filter(Boolean) : [];
     setFoto1(existingPhotos[0] || '');
     setFoto2(existingPhotos[1] || '');
     setFoto3(existingPhotos[2] || '');
@@ -202,11 +197,12 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const { dataUrl, reducaoPercentual } = await comprimirArquivoParaDataUrl(file, 850, 550, 0.70);
-      if (slot === 1) setFoto1(dataUrl);
-      else if (slot === 2) setFoto2(dataUrl);
-      else setFoto3(dataUrl);
-      onShowFeedback(`Fotografia ${slot} otimizada em WebP (${reducaoPercentual}% menor)!`);
+      const resultado = await uploadImagemOtimizada(file, 'galeria');
+      const finalUrl = resultado.url || resultado.caminho;
+      if (slot === 1) setFoto1(finalUrl);
+      else if (slot === 2) setFoto2(finalUrl);
+      else setFoto3(finalUrl);
+      onShowFeedback(`Fotografia ${slot} otimizada em WebP (${resultado.reducaoPercentual}% menor)!`);
     } catch {
       onShowFeedback('Erro ao processar imagem. Tente outro formato.');
     }
@@ -257,24 +253,15 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
       return;
     }
 
-    const defaultPhotos = getDefaultCategoryPhotos('escola');
     const fotosFinais: string[] = [];
     if (foto1.trim()) fotosFinais.push(foto1.trim());
     if (foto2.trim()) fotosFinais.push(foto2.trim());
     if (foto3.trim()) fotosFinais.push(foto3.trim());
 
-    if (fotosFinais.length === 0) {
-      fotosFinais.push(defaultPhotos[0], defaultPhotos[1], defaultPhotos[2]);
-    } else if (fotosFinais.length === 1) {
-      fotosFinais.push(defaultPhotos[1], defaultPhotos[2]);
-    } else if (fotosFinais.length === 2) {
-      fotosFinais.push(defaultPhotos[2]);
-    }
-
     const cursosArray = cursos.split(',').map(c => c.trim()).filter(Boolean);
     const infraArray = infraestruturas.split(',').map(i => i.trim()).filter(Boolean);
 
-    const directorFotoFinal = directorFoto.trim() || getDefaultDirectorPhoto(0);
+    const directorFotoFinal = directorFoto.trim();
     const directorNomeFinal = directorNome.trim() || 'Director da Escola';
     const directorCargoFinal = directorCargo.trim() || 'Director Geral';
 
@@ -1818,12 +1805,15 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
 
                 {/* Director da Instituição */}
                 <div className="flex items-center gap-2.5 bg-slate-50 p-2.5 rounded-xl border border-slate-200/80">
-                  <img 
-                    src={esc.director?.fotoUrl || esc.director?.foto || esc.fotoUrl || dir?.foto || getDefaultDirectorPhoto(0)} 
-                    alt="Director" 
-                    className="w-9 h-9 rounded-full object-cover border border-slate-300 shrink-0 shadow-2xs"
-                    onError={(e) => { (e.target as HTMLImageElement).src = getDefaultDirectorPhoto(0); }}
-                  />
+                  <div className="w-9 h-9 rounded-full overflow-hidden border border-slate-300 shrink-0 shadow-2xs bg-slate-100">
+                    <SafeImage
+                      src={esc.director?.fotoUrl || esc.director?.foto || esc.fotoUrl || dir?.foto}
+                      alt="Director"
+                      fallbackType="person"
+                      className="w-full h-full object-cover"
+                      iconClassName="w-4 h-4"
+                    />
+                  </div>
                   <div className="min-w-0 flex-1">
                     <span className="text-[9px] uppercase font-bold text-slate-500 block leading-tight">Director / Responsável:</span>
                     <p className="font-bold text-slate-900 text-xs truncate leading-tight">
@@ -1840,11 +1830,17 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
                   </div>
                 </div>
 
-                {/* Mini-Galeria de Infraestrutura (Mínimo 2 Fotos) */}
+                {/* Mini-Galeria de Infraestrutura */}
                 <div className="grid grid-cols-2 gap-2 pt-0.5">
-                  {(esc.imagens && esc.imagens.length >= 2 ? esc.imagens.slice(0, 2) : getDefaultCategoryPhotos('escola')).map((img, iIdx) => (
+                  {[0, 1].map((iIdx) => (
                     <div key={iIdx} className="h-16 rounded-lg overflow-hidden bg-slate-100 border border-slate-200">
-                      <img src={img} alt={`Infraestrutura ${iIdx + 1}`} className="w-full h-full object-cover" />
+                      <SafeImage
+                        src={esc.imagens?.[iIdx]}
+                        alt={`Infraestrutura ${iIdx + 1}`}
+                        fallbackType="building"
+                        className="w-full h-full object-cover"
+                        iconClassName="w-5 h-5"
+                      />
                     </div>
                   ))}
                 </div>
@@ -1990,13 +1986,19 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
                 </p>
               </div>
 
-              {/* Fotografias da Infraestrutura (Mínimo 2 Fotos) */}
+              {/* Fotografias da Infraestrutura */}
               <div className="space-y-1.5">
                 <span className="text-[10px] font-bold text-slate-500 uppercase block">Fotografias da Infraestrutura</span>
                 <div className="grid grid-cols-2 gap-2">
-                  {(viewingSchool.imagens && viewingSchool.imagens.length >= 2 ? viewingSchool.imagens.slice(0, 2) : getDefaultCategoryPhotos('escola')).map((img, idx) => (
+                  {[0, 1].map((idx) => (
                     <div key={idx} className="h-28 rounded-xl overflow-hidden bg-slate-100 border border-slate-200">
-                      <img src={img} alt={`Infraestrutura ${idx + 1}`} className="w-full h-full object-cover" />
+                      <SafeImage
+                        src={viewingSchool.imagens?.[idx]}
+                        alt={`Infraestrutura ${idx + 1}`}
+                        fallbackType="building"
+                        className="w-full h-full object-cover"
+                        iconClassName="w-6 h-6"
+                      />
                     </div>
                   ))}
                 </div>
@@ -2004,12 +2006,15 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
 
               {/* Director da Escola */}
               <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 flex items-center gap-3">
-                <img 
-                  src={viewingSchool.director?.fotoUrl || viewingSchool.director?.foto || viewingSchool.fotoUrl || viewingSchool.coordenadores?.[0]?.foto || getDefaultDirectorPhoto(0)} 
-                  alt="Director" 
-                  className="w-12 h-12 rounded-full object-cover border-2 border-[#1054A3] shrink-0 shadow-xs"
-                  onError={(e) => { (e.target as HTMLImageElement).src = getDefaultDirectorPhoto(0); }}
-                />
+                <div className="w-12 h-12 rounded-full overflow-hidden border-2 border-[#1054A3] shrink-0 shadow-xs bg-slate-100">
+                  <SafeImage
+                    src={viewingSchool.director?.fotoUrl || viewingSchool.director?.foto || viewingSchool.fotoUrl || viewingSchool.coordenadores?.[0]?.foto}
+                    alt="Director"
+                    fallbackType="person"
+                    className="w-full h-full object-cover"
+                    iconClassName="w-5 h-5"
+                  />
+                </div>
                 <div className="min-w-0 flex-1">
                   <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-[#1054A3] text-white inline-block mb-0.5">
                     Director / Dono / Coordenador

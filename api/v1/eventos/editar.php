@@ -38,6 +38,11 @@ try {
             $params[":f_{$field}"] = $val !== '' ? $val : null;
         }
     }
+    if (array_key_exists('imagem_doc_id', $input)) {
+        $rawDoc = $input['imagem_doc_id'];
+        $updates[] = 'imagem_doc_id = :img_doc_id';
+        $params[':img_doc_id'] = ($rawDoc !== null && $rawDoc !== '' && (int)$rawDoc > 0) ? (int)$rawDoc : null;
+    }
     if (array_key_exists('estado', $input)) {
         $novoEstado = trim((string)$input['estado']);
         if (!in_array($novoEstado, ['rascunho', 'em_revisao', 'publicado', 'cancelado', 'arquivado'], true)) {

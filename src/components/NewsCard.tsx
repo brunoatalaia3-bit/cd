@@ -2,6 +2,7 @@ import React from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Calendar, ArrowRight } from 'lucide-react';
 import { NewsItem } from '../types';
+import { SafeImage } from './common/SafeImage';
 
 interface NewsCardProps {
   item: NewsItem;
@@ -17,23 +18,14 @@ export const NewsCard: React.FC<NewsCardProps> = ({ item }) => {
     >
       {/* News Banner */}
       <div className="relative h-44 w-full bg-slate-100 border-b border-slate-100 overflow-hidden shrink-0">
-        {item.image ? (
-          <img 
-            src={item.image} 
-            alt={item.title} 
-            loading="lazy"
-            decoding="async"
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-            onError={(e) => {
-              e.currentTarget.onerror = null;
-              e.currentTarget.src = '/IMG-20260703-WA0032.webp';
-            }}
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center bg-slate-50 text-[#1054A3] opacity-35">
-            <Calendar className="w-8 h-8" />
-          </div>
-        )}
+        <SafeImage
+          src={item.image}
+          alt={item.title}
+          fallbackType="image"
+          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+          placeholderClassName="w-full h-full flex items-center justify-center bg-slate-100 text-slate-400"
+          iconClassName="w-8 h-8"
+        />
         <span className="absolute top-3 left-3 bg-[#1054A3] text-white text-[10px] font-bold px-2.5 py-1 rounded-md uppercase tracking-wide shadow-xs backdrop-blur-xs">
           {item.category}
         </span>

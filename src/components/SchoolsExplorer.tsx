@@ -31,6 +31,7 @@ import { FotoUploadField } from './common/FotoUploadField';
 import { scrollToInvalidFormField } from '../utils/formValidation';
 import { otimizarDataUrlImagem } from '../utils/imageOptimizer';
 import { getDefaultDirectorPhoto, getDefaultDirecaoPhotos } from '../data/direcoesEntidadesData';
+import { SafeImage } from './common/SafeImage';
 import { usePagination } from '../hooks/usePagination';
 import { PaginationControls } from './common/PaginationControls';
 export type { Escola };
@@ -920,10 +921,12 @@ export const SchoolsExplorer: React.FC = () => {
                   {/* Director da Escola Badge */}
                   <div className="flex items-center gap-2 pt-1 border-t border-slate-100 text-xs">
                     <div className="w-5 h-5 rounded-full overflow-hidden bg-blue-100 shrink-0 border border-blue-200">
-                      <img 
-                        src={escola.coordenadores?.[0]?.foto || getDefaultDirectorPhoto(0)} 
-                        alt="Director da Escola" 
-                        className="w-full h-full object-cover" 
+                      <SafeImage
+                        src={escola.coordenadores?.[0]?.foto}
+                        alt="Director da Escola"
+                        fallbackType="person"
+                        className="w-full h-full object-cover"
+                        iconClassName="w-3 h-3"
                       />
                     </div>
                     <span className="text-[11px] font-bold text-slate-700">
@@ -1229,20 +1232,21 @@ export const SchoolsExplorer: React.FC = () => {
                   </div>
                   
                   {escolaSelecionada.coordenadores.map((coord, idx) => {
-                    const fotoDirector = coord.foto || getDefaultDirectorPhoto(idx);
+                    const fotoDirector = coord.foto || '';
                     const nomeDirector = coord.nome || 'Custódio Martins';
                     const cargoDirector = coord.cargo && coord.cargo.toLowerCase().includes('director') ? coord.cargo : `Director da Escola (${coord.cargo || 'Geral'})`;
 
                     return (
                       <div key={idx} className="bg-white border border-[#DEE2E6] p-5 rounded-xl flex flex-col sm:flex-row items-center gap-4 shadow-xs">
-                        <img 
-                          src={fotoDirector} 
-                          alt={nomeDirector} 
-                          className="w-20 h-20 rounded-xl object-cover border-2 border-[#1054A3]/20 shadow-xs shrink-0"
-                          onError={(e) => {
-                            (e.target as HTMLImageElement).src = getDefaultDirectorPhoto(0);
-                          }}
-                        />
+                        <div className="w-20 h-20 rounded-xl overflow-hidden border-2 border-[#1054A3]/20 shadow-xs shrink-0 bg-slate-100">
+                          <SafeImage
+                            src={fotoDirector}
+                            alt={nomeDirector}
+                            fallbackType="person"
+                            className="w-full h-full object-cover"
+                            iconClassName="w-8 h-8"
+                          />
+                        </div>
                         <div className="space-y-1.5 text-center sm:text-left flex-1">
                           <span className="text-[10px] font-bold text-[#1054A3] uppercase tracking-wider block">
                             {cargoDirector}

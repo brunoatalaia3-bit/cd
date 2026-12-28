@@ -27,6 +27,7 @@ import {
   addNotification
 } from '../data/municipalStore';
 import { InstituicaoMunicipal } from '../types';
+import { SafeImage } from './common/SafeImage';
 import { 
   descarregarSomenteFichaOficial, 
   converterProtocoloParaPdfOptions,
@@ -1124,14 +1125,14 @@ export const DirecaoExplorerPadrao: React.FC<DirecaoExplorerPadraoProps> = ({
       <div className="space-y-3" id={`direcao-list-${config.dirId}`}>
         {entidadesPaginadas.length > 0 ? (
           entidadesPaginadas.map((entidade) => {
-            const directorFoto = entidade.director?.fotoUrl || entidade.responsavelFoto || entidade.fotoUrl || getDefaultDirectorPhoto();
+            const directorFoto = entidade.director?.fotoUrl || entidade.responsavelFoto || entidade.fotoUrl || '';
             const directorNome = entidade.director?.nome || entidade.responsavelNome || 'Director da Instituição';
             const directorCargo = entidade.director?.cargo || entidade.responsavelCargo || 'Director';
             const infraPhotos = (entidade.imagens && entidade.imagens.length > 0)
               ? entidade.imagens
               : (entidade.infrastructurePhotos && entidade.infrastructurePhotos.length > 0)
               ? entidade.infrastructurePhotos
-              : getDefaultDirecaoPhotos(entidade.categoria, config.dirId);
+              : [];
 
             return (
               <div
@@ -1170,14 +1171,15 @@ export const DirecaoExplorerPadrao: React.FC<DirecaoExplorerPadraoProps> = ({
 
                   {/* Bloco Unificado: Director da Instituição */}
                   <div className="flex items-center gap-2.5 pt-1">
-                    <img 
-                      src={directorFoto} 
-                      alt={directorNome} 
-                      className="w-7 h-7 rounded-full object-cover border border-slate-200 shrink-0 shadow-2xs"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).src = getDefaultDirectorPhoto(1);
-                      }}
-                    />
+                    <div className="w-7 h-7 rounded-full overflow-hidden border border-slate-200 shrink-0 shadow-2xs bg-slate-100">
+                      <SafeImage
+                        src={directorFoto}
+                        alt={directorNome}
+                        fallbackType="person"
+                        className="w-full h-full object-cover"
+                        iconClassName="w-3.5 h-3.5"
+                      />
+                    </div>
                     <div className="min-w-0">
                       <p className="text-[11px] font-bold text-slate-800 truncate leading-tight">
                         <span className="text-slate-500 font-normal">Director:</span> {directorNome}

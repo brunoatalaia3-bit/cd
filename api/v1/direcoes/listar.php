@@ -18,8 +18,8 @@ try {
     )->fetchAll();
 
     $categorias = $db->query(
-        'SELECT id, codigo, nome, direcao_padrao_id, ordem
-         FROM categorias_instituicao WHERE ativo = 1 ORDER BY ordem ASC, nome ASC'
+        'SELECT id, codigo, nome, direcao_padrao_id
+         FROM categorias_instituicao WHERE ativo = 1 ORDER BY nome ASC'
     )->fetchAll();
 
     $distritos = $db->query(
@@ -27,7 +27,7 @@ try {
     )->fetchAll();
 
     $bairros = $db->query(
-        'SELECT id, distrito_id, codigo, nome FROM bairros WHERE ativo = 1 ORDER BY nome ASC'
+        'SELECT id, distrito_id, nome FROM bairros WHERE ativo = 1 ORDER BY nome ASC'
     )->fetchAll();
 
     sendJsonResponse(true, 'Catálogos institucionais carregados.', [

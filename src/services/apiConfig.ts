@@ -69,6 +69,22 @@ import {
   getDocumentoDownloadUrl,
   PhpApiError
 } from './phpApiClient';
+import {
+  PhpCatalogs,
+  normalizeUserFromPhp,
+  resolveInstitutionCatalogIds,
+  buildInstitutionCreatePayload,
+  buildInstitutionEditPayload,
+  mapInstitutionFromPhp,
+  buildComunicadoPhpPayload,
+  mapComunicadoFromPhp,
+  mapNewsFromPhp as mapPhpNewsRow,
+  buildNewsPhpPayload,
+  buildEventPhpPayload,
+  mapEventFromPhp,
+  buildProtocolCreatePayload,
+  buildProtocolEditPayload
+} from './phpContracts';
 
 export {
   fsSubscreverProtocolos,
@@ -192,57 +208,39 @@ const mapProtocolFromPhp = (p: any) => ({
     : (p.historicoTramitacao || [])
 });
 
-const mapUserFromPhp = (u: any) => ({
-  id: u.id,
-  nome: u.nome_completo || u.nome || '',
-  email: u.email || '',
-  cargo: u.cargo || '',
-  nivel: u.perfil_codigo || u.nivel || 'gestor_direcao',
-  nivel_acesso: u.perfil_codigo || u.nivel || 'gestor_direcao',
-  ambitoTipo: u.ambito || u.ambitoTipo || 'municipio',
-  direcaoId: u.direcao_id ? String(u.direcao_id) : u.direcaoId,
-  direcaoNome: u.direcao_nome || u.direcaoNome,
-  instituicaoDesignada: u.coordenador_instituicao_ativa_id
-    ? String(u.coordenador_instituicao_ativa_id)
-    : (u.instituicao_id ? String(u.instituicao_id) : u.instituicaoDesignada),
-  instituicoesIds: u.coordenador_instituicao_ativa_id
-    ? [String(u.coordenador_instituicao_ativa_id)]
-    : (u.instituicao_id ? [String(u.instituicao_id)] : u.instituicoesIds),
-  permissoes: u.permissoes || ['visualizar'],
-  status: u.estado === 'ativo' ? 'Ativa' : (u.estado || 'Ativa'),
-  mustChangePassword: Boolean(u.must_change_password)
-});
+let cachedPhpCatalogs: PhpCatalogs | null = null;
+let cachedPhpCatalogsPromise: Promise<PhpCatalogs> | null = null;
 
-const mapNewsFromPhp = (n: any) => ({
-  id: String(n.id),
-  titulo: n.titulo || n.title || '',
-  resumo: n.resumo || n.summary || '',
-  conteudo: n.conteudo || n.content || '',
-  categoria: n.categoria || n.category || 'Geral',
-  imagem: n.imagem_url || n.imagem || '',
-  data_publicacao: n.data_publicacao || n.criado_em || '',
-  autor: n.autor_nome || n.autor || 'Gabinete de Comunicação Social',
-  destaque: n.destaque ? 1 : 0,
-  estado: n.estado || 'publicado'
-});
-
-const mapInstituicaoFromPhp = (i: any) => ({
-  ...i,
-  id: String(i.id),
-  nome: i.nome || '',
-  categoria: i.categoria_codigo || i.categoria || 'escola',
-  area_setorial: i.direcao_nome || i.area_setorial || '',
-  localizacao: {
-    distrito: i.distrito_nome || i.distrito || 'Sede',
-    bairro: i.bairro_nome || i.bairro || 'Vila Sede',
-    rua: i.endereco || i.rua || ''
-  },
-  contactos: {
-    telefone: i.telefone || '',
-    email: i.email || '',
-    horario_atendimento: i.horario_atendimento || ''
+export async function getPhpCatalogos(forceRefresh = false): Promise<PhpCatalogs> {
+  if (!forceRefresh && cachedPhpCatalogs) {
+    return cachedPhpCatalogs;
   }
-});
+  if (!forceRefresh && cachedPhpCatalogsPromise) {
+    return cachedPhpCatalogsPromise;
+  }
+  cachedPhpCatalogsPromise = phpRequest<PhpCatalogs>('direcoes/listar.php', { skipAuth: true })
+    .then((res) => {
+      const data = res.data || { direcoes: [], categorias: [], distritos: [], bairros: [] };
+      const catalogs: PhpCatalogs = {
+        direcoes: Array.isArray(data.direcoes) ? data.direcoes : [],
+        categorias: Array.isArray(data.categorias) ? data.categorias : [],
+        distritos: Array.isArray(data.distritos) ? data.distritos : [],
+        bairros: Array.isArray(data.bairros) ? data.bairros : []
+      };
+      cachedPhpCatalogs = catalogs;
+      return catalogs;
+    })
+    .finally(() => {
+      cachedPhpCatalogsPromise = null;
+    });
+  return cachedPhpCatalogsPromise;
+}
+
+const mapUserFromPhp = (u: any) => normalizeUserFromPhp(u);
+
+const mapNewsFromPhp = (n: any) => mapPhpNewsRow(n);
+
+const mapInstituicaoFromPhp = (i: any) => mapInstitutionFromPhp(i);
 
 // =========================================================================
 // MÉTODOS DIRETOS DO FIRESTORE (TOTALMENTE NATIVO NO CLOUD FIRESTORE)
@@ -253,13 +251,13 @@ const mapInstituicaoFromPhp = (i: any) => ({
  */
 export async function apiLoginAdmin(email: string, senha: string): Promise<{ token?: string; user?: any; sucesso: boolean; message?: string }> {
   if (isPhpEnvironmentActive()) {
-    const res = await phpRequest<{ token: string; utilizador: any; permissoes?: any }>('auth/login.php', {
+    const res = await phpRequest<{ token: string; expiraEm?: string; user?: any; utilizador?: any; permissoes?: any }>('auth/login.php', {
       method: 'POST',
       skipAuth: true,
       ignoreUnauthorizedEvent: true,
       body: { email: email.trim().toLowerCase(), senha }
     });
-    const rawUser = res.data?.utilizador || res.data;
+    const rawUser = res.data?.user || res.data?.utilizador || (res.data && 'id' in res.data ? res.data : null);
     const token = res.data?.token;
     if (!token || !rawUser) {
       return { sucesso: false, message: res.message || 'Credenciais inválidas.' };
@@ -267,7 +265,8 @@ export async function apiLoginAdmin(email: string, senha: string): Promise<{ tok
     return {
       sucesso: true,
       token,
-      user: mapUserFromPhp({ ...rawUser, permissoes: res.data?.permissoes ?? rawUser.permissoes })
+      message: res.message,
+      user: normalizeUserFromPhp(rawUser, res.data?.permissoes ?? rawUser?.permissoes)
     };
   }
 
@@ -509,15 +508,7 @@ export async function apiCriarNoticia(noticia: any): Promise<{ sucesso: boolean;
     try {
       const res = await phpRequest<{ id: number }>('noticias/criar.php', {
         method: 'POST',
-        body: {
-          titulo: noticia.titulo || noticia.title,
-          resumo: noticia.resumo || noticia.summary || '',
-          conteudo: noticia.conteudo || noticia.content || '',
-          categoria: noticia.categoria || noticia.category || 'Geral',
-          destaque: Boolean(noticia.destaque || noticia.featured),
-          estado: noticia.estado || 'publicado',
-          imagem_doc_id: noticia.imagem_doc_id ?? null
-        }
+        body: buildNewsPhpPayload(noticia)
       });
       window.dispatchEvent(new Event('municipal_news_changed'));
       return { sucesso: true, id: res.data?.id, message: res.message };
@@ -548,15 +539,7 @@ export async function apiEditarNoticia(noticia: any): Promise<{ success: boolean
     try {
       await phpRequest('noticias/editar.php', {
         method: 'POST',
-        body: {
-          id: Number(noticia.id),
-          titulo: noticia.titulo || noticia.title,
-          resumo: noticia.resumo || noticia.summary || '',
-          conteudo: noticia.conteudo || noticia.content || '',
-          categoria: noticia.categoria || noticia.category || 'Geral',
-          destaque: Boolean(noticia.destaque || noticia.featured),
-          estado: noticia.estado
-        }
+        body: buildNewsPhpPayload(noticia)
       });
       window.dispatchEvent(new Event('municipal_news_changed'));
       return { success: true };
@@ -636,7 +619,7 @@ export async function apiUploadImagem(file: File, _preset = 'noticia'): Promise<
       visibilidade: 'publico',
       categoria_doc: _preset || 'imagem'
     });
-    const url = res.data?.download_url || (res.data?.uuid_publico ? getDocumentoDownloadUrl(res.data.uuid_publico) : '');
+    const url = res.data?.download_url || (res.data?.uuid_publico ? `${getDocumentoDownloadUrl(res.data.uuid_publico)}&inline=1` : '');
     return {
       sucesso: true,
       caminho: url,
@@ -702,22 +685,10 @@ export async function apiCriarProtocolo(dados: {
 }): Promise<{ sucesso: boolean; id?: any; numeroProtocolo?: string; message?: string }> {
   if (isPhpEnvironmentActive()) {
     try {
+      const catalogs = await getPhpCatalogos().catch(() => ({ direcoes: [], categorias: [], distritos: [], bairros: [] }));
       const res = await phpRequest<{ id: number; numero_protocolo: string }>('protocolos/criar.php', {
         method: 'POST',
-        body: {
-          tipo_servico: dados.tipo_pedido || 'Pedido de Informação',
-          categoria_assunto: dados.categoria || 'Geral',
-          assunto: dados.assunto,
-          descricao: dados.descricao,
-          requerente_nome: dados.cidadao_nome,
-          requerente_bi_nif: dados.bi || null,
-          requerente_telefone: dados.cidadao_telefone || null,
-          requerente_email: dados.cidadao_email || null,
-          prioridade: (dados.prioridade || 'normal').toLowerCase(),
-          canal_origem: dados.canalOrigem || 'portal_publico',
-          conselho_alvo: dados.conselhoAlvo || null,
-          direcao_atual_id: dados.direcaoDestinoId && !Number.isNaN(Number(dados.direcaoDestinoId)) ? Number(dados.direcaoDestinoId) : null
-        }
+        body: buildProtocolCreatePayload(dados, catalogs)
       });
       window.dispatchEvent(new Event('municipal_protocolos_changed'));
       return {
@@ -981,17 +952,11 @@ export async function apiEditarProtocolo(dados: {
 }): Promise<{ success: boolean; message?: string }> {
   if (isPhpEnvironmentActive()) {
     try {
-      const rawStatus = dados.status || dados.estado;
-      const estadoPhp = rawStatus ? (PROTOCOL_STATUS_TO_PHP[rawStatus.toLowerCase()] || rawStatus) : undefined;
+      const catalogs = await getPhpCatalogos().catch(() => ({ direcoes: [], categorias: [], distritos: [], bairros: [] }));
+      const body = buildProtocolEditPayload(dados, PROTOCOL_STATUS_TO_PHP, catalogs);
       await phpRequest('protocolos/editar.php', {
         method: 'POST',
-        body: {
-          id: dados.id ? Number(dados.id) : undefined,
-          estado: estadoPhp,
-          direcao_atual_id: dados.direcaoDestinoId && !Number.isNaN(Number(dados.direcaoDestinoId)) ? Number(dados.direcaoDestinoId) : undefined,
-          resposta_final: dados.resposta_admin || dados.respostaOficial,
-          nota: dados.resposta_admin || dados.respostaOficial || undefined
-        }
+        body
       });
       window.dispatchEvent(new Event('municipal_protocolos_changed'));
       return { success: true };
@@ -1127,12 +1092,26 @@ export async function apiListarInstituicoes(categoria = ''): Promise<any[]> {
 export async function apiCriarInstituicao(dados: any): Promise<any> {
   if (isPhpEnvironmentActive()) {
     try {
-      const res = await phpRequest<{ id: number }>('instituicoes/criar.php', {
+      const catalogs = await getPhpCatalogos();
+      const resolved = resolveInstitutionCatalogIds(dados, catalogs);
+      if (!resolved.ok || !resolved.ids) {
+        return {
+          sucesso: false,
+          message: resolved.errorMessage || 'Dados de categoria, direção ou distrito inválidos.'
+        };
+      }
+      const payloadPhp = buildInstitutionCreatePayload(dados, resolved.ids);
+      const res = await phpRequest<{ id: number; estado_aprovacao?: string }>('instituicoes/criar.php', {
         method: 'POST',
-        body: dados
+        body: payloadPhp
       });
       window.dispatchEvent(new Event('municipal_instituicoes_changed'));
-      return { sucesso: true, id: res.data?.id, message: res.message };
+      return {
+        sucesso: true,
+        id: res.data?.id ? String(res.data.id) : undefined,
+        estado_aprovacao: res.data?.estado_aprovacao,
+        message: res.message
+      };
     } catch (err: any) {
       return { sucesso: false, message: err?.message };
     }
@@ -1185,9 +1164,10 @@ export async function apiCriarInstituicao(dados: any): Promise<any> {
 export async function apiEditarInstituicao(dados: any): Promise<{ success: boolean; message?: string }> {
   if (isPhpEnvironmentActive()) {
     try {
-      await phpRequest('instituicoes/editar.php', { method: 'POST', body: dados });
+      const payloadPhp = buildInstitutionEditPayload(dados);
+      const res = await phpRequest('instituicoes/editar.php', { method: 'POST', body: payloadPhp });
       window.dispatchEvent(new Event('municipal_instituicoes_changed'));
-      return { success: true };
+      return { success: true, message: res.message };
     } catch (err: any) {
       return { success: false, message: err?.message };
     }
@@ -1347,7 +1327,7 @@ export async function apiListarComunicados(): Promise<FirestoreComunicado[]> {
   if (isPhpEnvironmentActive()) {
     try {
       const res = await phpRequest<any[]>('comunicados/listar.php', { query: { limit: 100 } });
-      return Array.isArray(res.data) ? (res.data as FirestoreComunicado[]) : [];
+      return Array.isArray(res.data) ? (res.data.map(mapComunicadoFromPhp) as unknown as FirestoreComunicado[]) : [];
     } catch {
       return [];
     }
@@ -1362,7 +1342,12 @@ export async function apiListarComunicados(): Promise<FirestoreComunicado[]> {
 export async function apiSalvarComunicado(com: FirestoreComunicado): Promise<{ sucesso: boolean; id?: string; message?: string }> {
   if (isPhpEnvironmentActive()) {
     try {
-      const res = await phpRequest<{ id: number }>('comunicados/criar.php', { method: 'POST', body: com });
+      const catalogs = await getPhpCatalogos().catch(() => ({ direcoes: [] }));
+      const built = buildComunicadoPhpPayload(com, catalogs);
+      if (!built.ok || !built.payload) {
+        return { sucesso: false, message: built.errorMessage || 'Estrutura de comunicado inválida.' };
+      }
+      const res = await phpRequest<{ id: number }>('comunicados/criar.php', { method: 'POST', body: built.payload });
       return { sucesso: true, id: String(res.data?.id ?? ''), message: res.message };
     } catch (err: any) {
       return { sucesso: false, message: err?.message };
@@ -1413,7 +1398,7 @@ export async function apiListarEventos(): Promise<any[]> {
   if (isPhpEnvironmentActive()) {
     try {
       const res = await phpRequest<any[]>('eventos/listar.php', { query: { limit: 100 } });
-      return Array.isArray(res.data) ? res.data : [];
+      return Array.isArray(res.data) ? res.data.map(mapEventFromPhp) : [];
     } catch {
       return [];
     }
@@ -1428,8 +1413,11 @@ export async function apiListarEventos(): Promise<any[]> {
 export async function apiCriarEvento(dados: any): Promise<{ success: boolean; id?: string; message?: string }> {
   if (isPhpEnvironmentActive()) {
     try {
-      const res = await phpRequest<{ id: number }>('eventos/criar.php', { method: 'POST', body: dados });
-      return { success: true, id: String(res.data?.id ?? '') };
+      const res = await phpRequest<{ id: number }>('eventos/criar.php', {
+        method: 'POST',
+        body: buildEventPhpPayload(dados)
+      });
+      return { success: true, id: String(res.data?.id ?? ''), message: res.message };
     } catch (err: any) {
       return { success: false, message: err?.message };
     }
@@ -1445,8 +1433,11 @@ export async function apiCriarEvento(dados: any): Promise<{ success: boolean; id
 export async function apiEditarEvento(dados: any): Promise<{ success: boolean; message?: string }> {
   if (isPhpEnvironmentActive()) {
     try {
-      await phpRequest('eventos/editar.php', { method: 'POST', body: dados });
-      return { success: true };
+      const res = await phpRequest('eventos/editar.php', {
+        method: 'POST',
+        body: buildEventPhpPayload(dados)
+      });
+      return { success: true, message: res.message };
     } catch (err: any) {
       return { success: false, message: err?.message };
     }

@@ -30,14 +30,14 @@ try {
     )->fetchColumn();
 
     $totalInstituicoes = (int)$db->query(
-        "SELECT COUNT(*) FROM instituicoes WHERE eliminado_em IS NULL AND estado_aprovacao = 'aprovado' AND estado_operacional = 'ativa'"
+        "SELECT COUNT(*) FROM instituicoes WHERE eliminado_em IS NULL AND ativo = 1 AND estado_aprovacao IN ('aprovada','publicada') AND estado_operacional = 'operacional'"
     )->fetchColumn();
 
     $totalEscolas = (int)$db->query(
         "SELECT COUNT(*)
          FROM instituicoes i
          JOIN categorias_instituicao c ON c.id = i.categoria_id
-         WHERE i.eliminado_em IS NULL AND i.estado_aprovacao = 'aprovado'
+         WHERE i.eliminado_em IS NULL AND i.ativo = 1 AND i.estado_aprovacao IN ('aprovada','publicada')
            AND LOWER(c.codigo) IN ('escola','instituto','creche','ensino')"
     )->fetchColumn();
 
@@ -45,7 +45,7 @@ try {
         "SELECT COUNT(*)
          FROM instituicoes i
          JOIN categorias_instituicao c ON c.id = i.categoria_id
-         WHERE i.eliminado_em IS NULL AND i.estado_aprovacao = 'aprovado'
+         WHERE i.eliminado_em IS NULL AND i.ativo = 1 AND i.estado_aprovacao IN ('aprovada','publicada')
            AND LOWER(c.codigo) IN ('hospital','centro_saude','posto_saude','clinica')"
     )->fetchColumn();
 

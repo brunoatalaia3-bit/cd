@@ -26,11 +26,17 @@ try {
         sendJsonResponse(false, 'Para consulta pública informe o número do protocolo e o BI/NIF ou telefone.', null, 401);
     }
 
+    $baseSelect = "SELECT p.*, d.nome AS direcao_nome, dt.nome AS distrito_nome, b.nome AS bairro_nome
+                   FROM protocolos p
+                   LEFT JOIN direcoes d ON d.id = p.direcao_atual_id
+                   LEFT JOIN distritos dt ON dt.id = p.distrito_id
+                   LEFT JOIN bairros b ON b.id = p.bairro_id";
+
     if ($id > 0 && $user !== null) {
-        $stmt = $db->prepare('SELECT * FROM protocolos WHERE id = :id AND eliminado_em IS NULL LIMIT 1');
+        $stmt = $db->prepare("{$baseSelect} WHERE p.id = :id AND p.eliminado_em IS NULL LIMIT 1");
         $stmt->execute([':id' => $id]);
     } else {
-        $stmt = $db->prepare('SELECT * FROM protocolos WHERE numero_protocolo = :num AND eliminado_em IS NULL LIMIT 1');
+        $stmt = $db->prepare("{$baseSelect} WHERE p.numero_protocolo = :num AND p.eliminado_em IS NULL LIMIT 1");
         $stmt->execute([':num' => $numero]);
     }
     $prot = $stmt->fetch();

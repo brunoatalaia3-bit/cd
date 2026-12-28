@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { uploadImagemOtimizada, sanitizarUrlImagem } from '../../utils/imageOptimizer';
 import { ImageDropzoneUploader } from '../common/ImageDropzoneUploader';
+import { SafeImage } from '../common/SafeImage';
 import { StoredEventItem, getStoredEvents, saveEventsList } from '../../data/municipalStore';
 import { usePagination } from '../../hooks/usePagination';
 import { PaginationControls } from '../common/PaginationControls';
@@ -98,7 +99,7 @@ export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, user
   const [local, setLocal] = useState('');
   const [categoria, setCategoria] = useState('Geral');
   const [status, setStatus] = useState<'Publicado' | 'Em Revisão' | 'Rascunho'>('Publicado');
-  const [imagem, setImagem] = useState('/IMG-20260703-WA0032.jpg');
+  const [imagem, setImagem] = useState('');
 
   // Propostas pendentes a aguardar validação do Gestor de Conteúdo
   const pendingProposals = eventos.filter(e => e.status === 'Em Revisão');
@@ -116,7 +117,7 @@ export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, user
     setHora('');
     setLocal('');
     setCategoria('Geral');
-    setImagem('/IMG-20260703-WA0032.jpg');
+    setImagem('');
     setStatus(isContentManager ? 'Publicado' : 'Em Revisão');
   };
 
@@ -154,7 +155,7 @@ export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, user
     }
 
     let updatedList: StoredEventItem[];
-    const safeImage = sanitizarUrlImagem(imagem.trim(), '/IMG-20260703-WA0032.jpg');
+    const safeImage = sanitizarUrlImagem(imagem.trim(), '');
 
     if (editingEventId) {
       updatedList = eventos.map(ev => {
@@ -603,7 +604,7 @@ export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, user
                     value={imagem}
                     aspectRatio="video"
                     onChange={(caminho, previewUrl, stats) => {
-                      const safeUrl = sanitizarUrlImagem(previewUrl || caminho, '/IMG-20260703-WA0032.jpg');
+                      const safeUrl = sanitizarUrlImagem(previewUrl || caminho, '');
                       setImagem(safeUrl);
                       if (stats) {
                         onShowFeedback(`Cartaz do evento otimizado em WebP (${stats.reducaoPercentual}% menor)!`);
@@ -621,7 +622,7 @@ export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, user
                       type="text" 
                       value={imagem}
                       onChange={(e) => setImagem(e.target.value)}
-                      placeholder="Ex: /uploads/cartaz.webp ou /IMG-20260703-WA0032.jpg"
+                      placeholder="Ex: /api/v1/documentos/download.php?id=... ou /uploads/cartaz.webp"
                       className="w-full text-xs p-2 bg-white border border-slate-300 rounded-lg focus:border-[#1054A3] focus:outline-none"
                     />
                   </div>
@@ -773,15 +774,12 @@ export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, user
             >
               <div>
                 <div className="relative h-36 bg-slate-100 overflow-hidden">
-                  <img 
-                    src={item.imagem} 
-                    alt={item.titulo} 
-                    loading="lazy"
-                    decoding="async"
-                    className="w-full h-full object-cover" 
-                    onError={(e) => {
-                      (e.target as HTMLElement).style.display = 'none';
-                    }}
+                  <SafeImage
+                    src={item.imagem}
+                    alt={item.titulo}
+                    fallbackType="image"
+                    className="w-full h-full object-cover"
+                    iconClassName="w-8 h-8"
                   />
                   <div className="absolute top-2 left-2 flex gap-1">
                     <span className="text-[9px] font-bold uppercase bg-slate-900/80 text-white px-2 py-0.5 rounded backdrop-blur-xs">

@@ -9,7 +9,9 @@ import {
   AlertCircle, 
   User
 } from 'lucide-react';
-import { comprimirArquivoParaDataUrl, otimizarDataUrlImagem } from '../../utils/imageOptimizer';
+import { comprimirArquivoParaDataUrl, otimizarDataUrlImagem, uploadImagemOtimizada } from '../../utils/imageOptimizer';
+import { isPhpBackendActive } from '../../services/phpApiClient';
+import { SafeImage } from './SafeImage';
 
 export interface FotoUploadFieldProps {
   label?: string;
@@ -67,12 +69,18 @@ export const FotoUploadField: React.FC<FotoUploadFieldProps> = ({
     try {
       const maxW = isPerfil ? 400 : 850;
       const maxH = isPerfil ? 400 : 550;
-      const { dataUrl } = await comprimirArquivoParaDataUrl(file, maxW, maxH, isPerfil ? 0.72 : 0.68);
-      const compactUrl = dataUrl.length > 150000
-        ? await otimizarDataUrlImagem(dataUrl, maxW, maxH, 0.55)
-        : dataUrl;
-      onChange(compactUrl);
-      setInputUrlVal(compactUrl);
+      if (isPhpBackendActive()) {
+        const uploaded = await uploadImagemOtimizada(file, isPerfil ? 'avatar' : 'instituicao', maxW, maxH);
+        onChange(uploaded.url);
+        setInputUrlVal(uploaded.url);
+      } else {
+        const { dataUrl } = await comprimirArquivoParaDataUrl(file, maxW, maxH, isPerfil ? 0.72 : 0.68);
+        const compactUrl = dataUrl.length > 150000
+          ? await otimizarDataUrlImagem(dataUrl, maxW, maxH, 0.55)
+          : dataUrl;
+        onChange(compactUrl);
+        setInputUrlVal(compactUrl);
+      }
     } catch (err: any) {
       setErro(err?.message || 'Erro ao processar e comprimir imagem.');
     } finally {
@@ -195,13 +203,11 @@ export const FotoUploadField: React.FC<FotoUploadFieldProps> = ({
               ? 'w-20 h-20 rounded-xl'
               : 'w-full sm:w-36 h-24 rounded-lg'
           }`}>
-            <img
+            <SafeImage
               src={displayImage}
               alt={label}
               className="w-full h-full object-cover"
-              onError={(e) => {
-                (e.target as HTMLImageElement).style.display = 'none';
-              }}
+              fallbackType={isPerfil ? 'person' : 'image'}
             />
             <span className="absolute bottom-0.5 right-0.5 bg-black/75 text-white text-[8px] font-bold px-1 py-0.2 rounded">
               WebP

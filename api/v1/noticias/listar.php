@@ -14,31 +14,34 @@ try {
     $pag = getPaginationParams();
     $categoria = trim((string)($_GET['categoria'] ?? ''));
 
-    $where = ['eliminado_em IS NULL'];
+    $where = ['n.eliminado_em IS NULL'];
     $params = [];
 
     if ($user === null) {
-        $where[] = "estado = 'publicado'";
+        $where[] = "n.estado = 'publicado'";
     } else {
         requirePermission($user, 'noticias', 'visualizar');
     }
 
     if ($categoria !== '') {
-        $where[] = 'categoria = :cat';
+        $where[] = 'n.categoria = :cat';
         $params[':cat'] = $categoria;
     }
 
     $whereSql = implode(' AND ', $where);
-    $countStmt = $db->prepare("SELECT COUNT(*) FROM noticias WHERE {$whereSql}");
+    $countStmt = $db->prepare("SELECT COUNT(*) FROM noticias n WHERE {$whereSql}");
     $countStmt->execute($params);
     $total = (int)$countStmt->fetchColumn();
 
     $stmt = $db->prepare(
-        "SELECT id, slug, titulo, resumo, conteudo, categoria, imagem_capa_doc_id,
-                direcao_origem_id, autor_nome, destaque, estado, data_publicacao, visualizacoes, criado_em
-         FROM noticias
+        "SELECT n.id, n.slug, n.titulo, n.resumo, n.conteudo, n.categoria, n.imagem_capa_doc_id,
+                d.uuid_publico AS imagem_uuid, d.url_externa_legada AS imagem_url_legada,
+                n.direcao_origem_id, n.autor_nome, n.destaque, n.estado, n.data_publicacao,
+                n.visualizacoes, n.criado_em
+         FROM noticias n
+         LEFT JOIN documentos d ON d.id = n.imagem_capa_doc_id AND d.eliminado_em IS NULL
          WHERE {$whereSql}
-         ORDER BY COALESCE(data_publicacao, criado_em) DESC, id DESC
+         ORDER BY COALESCE(n.data_publicacao, n.criado_em) DESC, n.id DESC
          LIMIT :lim OFFSET :off"
     );
     foreach ($params as $k => $v) {
@@ -48,7 +51,14 @@ try {
     $stmt->bindValue(':off', $pag['offset'], PDO::PARAM_INT);
     $stmt->execute();
 
-    sendJsonResponse(true, 'Notícias carregadas com sucesso.', $stmt->fetchAll(), 200, [
+    $rows = array_map(static function (array $r): array {
+        $r['imagem_url'] = !empty($r['imagem_uuid'])
+            ? '/api/v1/documentos/download.php?uuid=' . urlencode((string)$r['imagem_uuid']) . '&inline=1'
+            : ($r['imagem_url_legada'] ?? '');
+        return $r;
+    }, $stmt->fetchAll());
+
+    sendJsonResponse(true, 'Notícias carregadas com sucesso.', $rows, 200, [
         'page' => $pag['page'], 'limit' => $pag['limit'], 'total' => $total,
     ]);
 } catch (Throwable $e) {

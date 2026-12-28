@@ -16,6 +16,7 @@ import {
   INITIAL_HERO_SLIDES 
 } from '../data/municipalStore';
 import { fsSubscreverHeroSlides } from '../services/firestoreService';
+import { SafeImage } from './common/SafeImage';
 
 export const AdminHeroSlider: React.FC = () => {
   const navigate = useNavigate();
@@ -159,20 +160,17 @@ export const AdminHeroSlider: React.FC = () => {
                   aria-hidden={!isActive}
                 >
                   {/* Main High-Definition Foreground Image with Smart Focal Alignment and Crisp Rendering */}
-                  <img
+                  <SafeImage
                     src={slide.image}
                     alt={slide.title}
                     loading={index === 0 ? 'eager' : 'lazy'}
                     decoding="async"
+                    fallbackType="image"
+                    placeholderClassName="w-full h-full flex items-center justify-center bg-slate-900 text-slate-400"
+                    iconClassName="w-10 h-10"
                     className={`w-full h-full object-cover ${focalPosition} transition-transform duration-7000 ease-out image-render-crisp ${
                       isActive ? 'scale-[1.005]' : 'scale-100'
                     }`}
-                    onError={(e) => {
-                      const target = e.currentTarget;
-                      if (!target.src.includes('/IMG-20260703-WA0032.jpg')) {
-                        target.src = '/IMG-20260703-WA0032.jpg';
-                      }
-                    }}
                   />
                   
                   {/* Visual gradient protection specifically positioned for crisp text readability without fogging the photo */}

@@ -19,6 +19,7 @@ import {
   ShieldAlert,
   Lock
 } from 'lucide-react';
+import { SafeImage } from '../common/SafeImage';
 import { 
   AdminHeroSlide, 
   getStoredHeroSlides, 
@@ -384,15 +385,13 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
 
                 {/* Thumbnail */}
                 <div className="relative w-full sm:w-52 h-32 rounded-xl overflow-hidden bg-slate-900 shrink-0 border border-slate-200 group">
-                  <img 
-                    src={slide.image} 
+                  <SafeImage
+                    src={slide.image}
                     alt={slide.title}
-                    loading="lazy"
-                    decoding="async"
+                    fallbackType="image"
+                    placeholderClassName="w-full h-full flex items-center justify-center bg-slate-100 text-slate-400"
+                    iconClassName="w-7 h-7"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    onError={(e) => {
-                      e.currentTarget.src = '/IMG-20260703-WA0032.jpg';
-                    }}
                   />
                   <div className="absolute top-2 left-2">
                     <span className="px-2 py-0.5 bg-[#F5A623] text-slate-950 font-extrabold text-[9px] uppercase tracking-wider rounded">

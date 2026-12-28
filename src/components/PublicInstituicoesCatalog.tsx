@@ -5,8 +5,8 @@ import {
   Sparkles, ExternalLink, ShieldCheck, CheckCircle2, Filter
 } from 'lucide-react';
 import { InstituicaoMunicipal, CategoriaInstituicao } from '../types';
-import { getStoredInstituicoes, getDefaultCategoryPhotos } from '../data/municipalStore';
-import { getDefaultDirectorPhoto } from '../data/direcoesEntidadesData';
+import { getStoredInstituicoes } from '../data/municipalStore';
+import { SafeImage } from './common/SafeImage';
 
 interface PublicInstituicoesCatalogProps {
   initialCategoria?: string;
@@ -178,9 +178,8 @@ export const PublicInstituicoesCatalog: React.FC<PublicInstituicoesCatalogProps>
           {filtered.map((inst) => {
             const badge = getCategoryBadge(inst.categoria);
             const Icon = badge.icon;
-            const defaultPhotos = getDefaultCategoryPhotos(inst.categoria);
-            const infraPhotos = (inst.imagens && inst.imagens.length >= 2) ? inst.imagens.slice(0, 2) : (inst.imagens && inst.imagens.length === 1 ? [inst.imagens[0], defaultPhotos[1]] : defaultPhotos);
-            const directorFoto = inst.director?.fotoUrl || inst.director?.foto || inst.fotoUrl || inst.coordenadores?.[0]?.foto || getDefaultDirectorPhoto(0);
+            const infraPhotos = Array.isArray(inst.imagens) ? inst.imagens.filter(Boolean).slice(0, 2) : [];
+            const directorFoto = inst.director?.fotoUrl || inst.director?.foto || inst.fotoUrl || inst.coordenadores?.[0]?.foto || '';
             const directorNome = inst.director?.nome || inst.responsavelNome || inst.coordenadores?.[0]?.nome || 'Director Nomeado';
             const directorCargo = inst.director?.cargo || inst.responsavelCargo || inst.coordenadores?.[0]?.cargo || 'Director da Instituição';
 
@@ -190,26 +189,19 @@ export const PublicInstituicoesCatalog: React.FC<PublicInstituicoesCatalogProps>
                 className="bg-white border border-slate-200 rounded-2xl overflow-hidden hover:border-[#1054A3]/50 hover:shadow-md transition-all flex flex-col justify-between group"
               >
                 <div>
-                  {/* Fotografias da Infraestrutura (Mínimo 2 Fotos) */}
+                  {/* Fotografias da Infraestrutura (carregadas ou placeholder neutro) */}
                   <div className="h-36 sm:h-40 w-full overflow-hidden relative bg-slate-100 grid grid-cols-2 gap-0.5">
-                    <img
-                      src={infraPhotos[0]}
-                      alt={`${inst.nome} 1`}
-                      loading="lazy"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      onError={(e) => {
-                        (e.target as HTMLElement).style.display = 'none';
-                      }}
-                    />
-                    <img
-                      src={infraPhotos[1]}
-                      alt={`${inst.nome} 2`}
-                      loading="lazy"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      onError={(e) => {
-                        (e.target as HTMLElement).style.display = 'none';
-                      }}
-                    />
+                    {[0, 1].map((slotIdx) => (
+                      <SafeImage
+                        key={slotIdx}
+                        src={infraPhotos[slotIdx]}
+                        alt={`${inst.nome} ${slotIdx + 1}`}
+                        fallbackType="building"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        placeholderClassName="w-full h-full flex items-center justify-center bg-slate-100 text-slate-300"
+                        iconClassName="w-7 h-7"
+                      />
+                    ))}
                     <div className="absolute top-2 left-2 z-10">
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border flex items-center gap-1 shadow-xs bg-white/95 backdrop-blur-xs ${badge.color}`}>
                         <Icon className="w-3 h-3" />
@@ -217,7 +209,7 @@ export const PublicInstituicoesCatalog: React.FC<PublicInstituicoesCatalogProps>
                       </span>
                     </div>
                     <div className="absolute bottom-1.5 right-1.5 z-10 bg-black/60 text-white text-[9px] font-bold px-1.5 py-0.5 rounded backdrop-blur-2xs">
-                      2 fotos
+                      {infraPhotos.length} {infraPhotos.length === 1 ? 'foto' : 'fotos'}
                     </div>
                   </div>
 
@@ -254,12 +246,15 @@ export const PublicInstituicoesCatalog: React.FC<PublicInstituicoesCatalogProps>
 
                     {/* Director da Instituição (Foto, Nome e Cargo) */}
                     <div className="flex items-center gap-2.5 pt-2 border-t border-slate-100">
-                      <img 
-                        src={directorFoto} 
-                        alt={directorNome}
-                        className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0 shadow-2xs"
-                        onError={(e) => { (e.target as HTMLImageElement).src = getDefaultDirectorPhoto(0); }}
-                      />
+                      <div className="w-8 h-8 rounded-full overflow-hidden border border-slate-200 shrink-0 shadow-2xs bg-slate-100">
+                        <SafeImage
+                          src={directorFoto}
+                          alt={directorNome}
+                          fallbackType="person"
+                          className="w-full h-full object-cover"
+                          iconClassName="w-4 h-4"
+                        />
+                      </div>
                       <div className="min-w-0 flex-1">
                         <span className="text-[9px] uppercase font-bold text-slate-500 block leading-tight">Director:</span>
                         <p className="font-bold text-slate-900 text-xs truncate leading-tight">
@@ -329,20 +324,14 @@ export const PublicInstituicoesCatalog: React.FC<PublicInstituicoesCatalogProps>
                   </span>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-2 gap-2">
-                  {((selectedInst.imagens && selectedInst.imagens.length >= 2) 
-                    ? selectedInst.imagens.slice(0, 2) 
-                    : (selectedInst.imagens && selectedInst.imagens.length === 1 
-                        ? [selectedInst.imagens[0], getDefaultCategoryPhotos(selectedInst.categoria)[1]] 
-                        : getDefaultCategoryPhotos(selectedInst.categoria))
-                  ).map((img, idx) => (
+                  {[0, 1].map((idx) => (
                     <div key={idx} className="h-32 rounded-xl overflow-hidden bg-slate-100 border border-slate-200">
-                      <img
-                        src={img}
+                      <SafeImage
+                        src={selectedInst.imagens?.[idx]}
                         alt={`${selectedInst.nome} - Foto ${idx + 1}`}
+                        fallbackType="building"
                         className="w-full h-full object-cover"
-                        onError={(e) => {
-                          (e.target as HTMLElement).style.display = 'none';
-                        }}
+                        iconClassName="w-6 h-6"
                       />
                     </div>
                   ))}
@@ -351,12 +340,15 @@ export const PublicInstituicoesCatalog: React.FC<PublicInstituicoesCatalogProps>
 
               {/* Card Oficial do Director da Instituição */}
               <div className="bg-gradient-to-br from-slate-50 to-blue-50/50 p-4 rounded-xl border border-blue-100 flex items-center gap-3.5">
-                <img 
-                  src={selectedInst.director?.fotoUrl || selectedInst.director?.foto || selectedInst.fotoUrl || selectedInst.coordenadores?.[0]?.foto || getDefaultDirectorPhoto(0)} 
-                  alt="Director"
-                  className="w-14 h-14 rounded-full object-cover border-2 border-[#1054A3] shrink-0 shadow-xs"
-                  onError={(e) => { (e.target as HTMLImageElement).src = getDefaultDirectorPhoto(0); }}
-                />
+                <div className="w-14 h-14 rounded-full overflow-hidden border-2 border-[#1054A3] shrink-0 shadow-xs bg-slate-100">
+                  <SafeImage
+                    src={selectedInst.director?.fotoUrl || selectedInst.director?.foto || selectedInst.fotoUrl || selectedInst.coordenadores?.[0]?.foto}
+                    alt="Director"
+                    fallbackType="person"
+                    className="w-full h-full object-cover"
+                    iconClassName="w-6 h-6"
+                  />
+                </div>
                 <div className="min-w-0 flex-1">
                   <span className="inline-block px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-[#1054A3] text-white mb-1">
                     Director da Instituição

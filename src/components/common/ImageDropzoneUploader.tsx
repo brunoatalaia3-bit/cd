@@ -45,12 +45,14 @@ export const ImageDropzoneUploader: React.FC<ImageDropzoneUploaderProps> = ({
   const [dragActive, setDragActive] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [stats, setStats] = useState<OptimizedImageResult | null>(null);
+  const [imgFailed, setImgFailed] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const presetConfig = IMAGE_PRESETS[preset] || IMAGE_PRESETS.geral;
 
   // Sincroniza estado de preview caso o valor externo seja limpo ou alterado
   useEffect(() => {
+    setImgFailed(false);
     if (!value) {
       setStats(null);
       if (fileInputRef.current) {
@@ -191,16 +193,21 @@ export const ImageDropzoneUploader: React.FC<ImageDropzoneUploaderProps> = ({
         {/* Estado: Imagem Carregada (Preview) */}
         {currentPreview && !isProcessing ? (
           <div className="relative w-full h-full flex items-center justify-center bg-slate-950">
-            <img
-              src={currentPreview}
-              alt="Pré-visualização otimizada"
-              loading="lazy"
-              decoding="async"
-              className="w-full h-full object-cover group-hover:scale-102 transition-transform duration-300"
-              onError={(e) => {
-                e.currentTarget.src = '/IMG-20260703-WA0032.jpg';
-              }}
-            />
+            {imgFailed ? (
+              <div className="w-full h-full flex flex-col items-center justify-center bg-slate-100 text-slate-400 p-4 text-center gap-1">
+                <ImageIcon className="w-7 h-7" />
+                <span className="text-[11px] font-semibold">Ficheiro indisponível</span>
+              </div>
+            ) : (
+              <img
+                src={currentPreview}
+                alt="Pré-visualização otimizada"
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-cover group-hover:scale-102 transition-transform duration-300"
+                onError={() => setImgFailed(true)}
+              />
+            )}
 
             {/* Gradiente de proteção para botões */}
             <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex flex-col justify-between p-3">

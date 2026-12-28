@@ -28,6 +28,10 @@
 <IfModule mod_rewrite.c>
   RewriteEngine On
 
+  # Preservar cabeçalho Authorization Bearer em servidores Apache CGI/FastCGI (AngoWeb / cPanel)
+  RewriteCond %{HTTP:Authorization} .
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
   # Não interceptar requisições para a API PHP
   RewriteRule ^api/ - [L]
 

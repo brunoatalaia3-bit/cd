@@ -533,6 +533,10 @@ export const AdminPage: React.FC = () => {
         const userNivel = (u.nivel_acesso as any) || (u.nivel as any) || (isAdjunto ? 'admin_auxiliar' : 'admin_geral');
         const userAmbitoTipo = u.ambitoTipo || (userNivel === 'admin_geral' || userNivel === 'admin_auxiliar' ? 'municipio' : (u.direcaoId ? 'direcao' : 'municipio'));
         
+        const readableAmbito = (u.ambito && !['municipio', 'direcao', 'instituicao'].includes(String(u.ambito)))
+          ? u.ambito
+          : getAmbitoLabel(userAmbitoTipo, u.direcaoId, u.instituicoesIds);
+
         const sessionObj: AdminUserSession = {
           id: (u.id || '1').toString(),
           nome: u.nome || (isAdjunto ? 'Bruno João' : 'Francisco João'),
@@ -545,7 +549,7 @@ export const AdminPage: React.FC = () => {
           areaSetorial: u.areaSetorial,
           instituicoesIds: u.instituicoesIds,
           instituicaoDesignada: u.instituicaoDesignada,
-          ambito: u.ambito || getAmbitoLabel(userAmbitoTipo, u.direcaoId, u.instituicoesIds),
+          ambito: readableAmbito,
           permissoes: u.permissoes || (userNivel === 'admin_auxiliar' ? ['visualizar', 'criar', 'editar', 'eliminar', 'aprovar', 'administrar'] : ['visualizar']),
           badge: getRoleBadgeText(userNivel, u.direcaoId, u.instituicoesIds, u.instituicaoDesignada, u.cargo)
         };

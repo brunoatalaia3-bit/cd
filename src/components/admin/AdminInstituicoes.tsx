@@ -10,9 +10,10 @@ import { getStoredInstituicoes, saveInstituicoesList, getDefaultCategoryPhotos, 
 import { apiListarInstituicoes, apiCriarInstituicao } from '../../services/apiConfig';
 import { apiData } from '../../services/apiData';
 import { ModalEnviarComunicado } from './ModalEnviarComunicado';
-import { comprimirArquivoParaDataUrl } from '../../utils/imageOptimizer';
+import { uploadImagemOtimizada } from '../../utils/imageOptimizer';
 import { getDefaultDirectorPhoto } from '../../data/direcoesEntidadesData';
 import { FotoUploadField } from '../common/FotoUploadField';
+import { SafeImage } from '../common/SafeImage';
 import { ProtocoloConfirmacaoModal } from '../common/ProtocoloConfirmacaoModal';
 import { CursoSelectorField, isNivelComCursos } from '../CursoSelectorField';
 import { usePagination } from '../../hooks/usePagination';
@@ -288,7 +289,7 @@ export const AdminInstituicoes: React.FC<AdminInstituicoesProps> = ({
     setRua('');
     setDirectorNome('');
     setDirectorCargo('Director Geral');
-    setDirectorFoto(getDefaultDirectorPhoto(0));
+    setDirectorFoto('');
     setTelefone('+244 923 000 000');
     setEmail('contato@cacuaco.gov.ao');
     setHorario('07:30 - 15:30');
@@ -297,10 +298,9 @@ export const AdminInstituicoes: React.FC<AdminInstituicoesProps> = ({
     setSalasQtd(10);
     setServicosStr('Serviços Administrativos, Atendimento ao Público');
     setInfraestruturasStr('Salas Climatizadas, Rampa de Acessibilidade, Recepção');
-    const defaultPhotos = getDefaultCategoryPhotos(defaultCat);
-    setFoto1(defaultPhotos[0] || '');
-    setFoto2(defaultPhotos[1] || '');
-    setFoto3(defaultPhotos[2] || '');
+    setFoto1('');
+    setFoto2('');
+    setFoto3('');
     setFoto1Input('');
     setFoto2Input('');
     setFoto3Input('');
@@ -324,7 +324,7 @@ export const AdminInstituicoes: React.FC<AdminInstituicoesProps> = ({
     setRua(inst.localizacao.rua);
     setDirectorNome(inst.coordenadores[0]?.nome || '');
     setDirectorCargo(inst.coordenadores[0]?.cargo || 'Director');
-    setDirectorFoto(inst.coordenadores[0]?.foto || getDefaultDirectorPhoto(0));
+    setDirectorFoto(inst.director?.fotoUrl || inst.director?.foto || inst.fotoUrl || inst.coordenadores[0]?.foto || '');
     setTelefone(inst.contactos.telefone);
     setEmail(inst.contactos.email);
     setHorario(inst.contactos.horario_atendimento);
@@ -333,12 +333,7 @@ export const AdminInstituicoes: React.FC<AdminInstituicoesProps> = ({
     setSalasQtd(inst.estatisticas.salas_ou_leitos_qtd);
     setServicosStr(inst.cursos_ou_servicos.join(', '));
     setInfraestruturasStr(inst.infraestruturas.join(', '));
-    const defPhotos = getDefaultCategoryPhotos(inst.categoria);
-    const existingPhotos = inst.imagens && inst.imagens.length >= 3 
-      ? inst.imagens 
-      : inst.imagens && inst.imagens.length === 2 
-      ? [inst.imagens[0], inst.imagens[1], defPhotos[2]] 
-      : defPhotos;
+    const existingPhotos = Array.isArray(inst.imagens) ? inst.imagens.filter(Boolean) : [];
     setFoto1(existingPhotos[0] || '');
     setFoto2(existingPhotos[1] || '');
     setFoto3(existingPhotos[2] || '');
@@ -402,12 +397,12 @@ export const AdminInstituicoes: React.FC<AdminInstituicoesProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      // Otimização e compressão para WebP leve
-      const { dataUrl, reducaoPercentual } = await comprimirArquivoParaDataUrl(file, 850, 550, 0.70);
-      if (slot === 1) setFoto1(dataUrl);
-      else if (slot === 2) setFoto2(dataUrl);
-      else setFoto3(dataUrl);
-      onShowFeedback(`Fotografia ${slot} otimizada em WebP (${reducaoPercentual}% menor)!`);
+      const resultado = await uploadImagemOtimizada(file, 'galeria');
+      const finalUrl = resultado.url || resultado.caminho;
+      if (slot === 1) setFoto1(finalUrl);
+      else if (slot === 2) setFoto2(finalUrl);
+      else setFoto3(finalUrl);
+      onShowFeedback(`Fotografia ${slot} otimizada em WebP (${resultado.reducaoPercentual}% menor)!`);
     } catch {
       onShowFeedback('Erro ao processar imagem. Tente outro formato.');
     }
@@ -448,22 +443,13 @@ export const AdminInstituicoes: React.FC<AdminInstituicoesProps> = ({
       return;
     }
 
-    // Fotografias de infraestrutura (1 principal + 2 de infraestrutura)
-    const defaultPhotos = getDefaultCategoryPhotos(categoria);
+    // Fotografias de infraestrutura carregadas (sem substituição automática por fotos genéricas)
     const fotosFinais: string[] = [];
     if (foto1.trim()) fotosFinais.push(foto1.trim());
     if (foto2.trim()) fotosFinais.push(foto2.trim());
     if (foto3.trim()) fotosFinais.push(foto3.trim());
 
-    if (fotosFinais.length === 0) {
-      fotosFinais.push(defaultPhotos[0], defaultPhotos[1], defaultPhotos[2]);
-    } else if (fotosFinais.length === 1) {
-      fotosFinais.push(defaultPhotos[1], defaultPhotos[2]);
-    } else if (fotosFinais.length === 2) {
-      fotosFinais.push(defaultPhotos[2]);
-    }
-
-    const directorFotoFinal = directorFoto.trim() || getDefaultDirectorPhoto(0);
+    const directorFotoFinal = directorFoto.trim();
     const directorNomeFinal = directorNome.trim() || 'Director da Instituição';
     const directorCargoFinal = directorCargo.trim() || 'Director Geral';
 
@@ -1671,7 +1657,7 @@ export const AdminInstituicoes: React.FC<AdminInstituicoesProps> = ({
           instituicoesPaginadas.map((inst) => {
             const dirNome = inst.director?.nome || inst.responsavelNome || inst.coordenadores?.[0]?.nome || 'Director Nomeado';
             const dirCargo = inst.director?.cargo || inst.responsavelCargo || inst.coordenadores?.[0]?.cargo || 'Director da Instituição';
-            const dirFoto = inst.director?.fotoUrl || inst.director?.foto || inst.fotoUrl || inst.coordenadores?.[0]?.foto || getDefaultDirectorPhoto(0);
+            const dirFoto = inst.director?.fotoUrl || inst.director?.foto || inst.fotoUrl || inst.coordenadores?.[0]?.foto || '';
 
             return (
               <div key={`m-${inst.id}`} className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5 shadow-2xs">
@@ -1679,13 +1665,14 @@ export const AdminInstituicoes: React.FC<AdminInstituicoesProps> = ({
                 <div className="flex items-start justify-between gap-2.5">
                   <div className="flex items-start gap-2.5 min-w-0">
                     <div className="flex -space-x-2 shrink-0 mt-0.5">
-                      {(inst.imagens && inst.imagens.length > 0 ? inst.imagens.slice(0, 2) : getDefaultCategoryPhotos(inst.categoria)).map((imgUrl, fIdx) => (
-                        <div key={fIdx} className="w-9 h-9 rounded-lg overflow-hidden border-2 border-white shadow-xs bg-slate-200 shrink-0">
-                          <img 
-                            src={imgUrl} 
-                            alt="" 
-                            className="w-full h-full object-cover" 
-                            onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
+                      {[0, 1].map((fIdx) => (
+                        <div key={fIdx} className="w-9 h-9 rounded-lg overflow-hidden border-2 border-white shadow-xs bg-slate-100 shrink-0">
+                          <SafeImage
+                            src={inst.imagens?.[fIdx]}
+                            alt=""
+                            fallbackType="building"
+                            className="w-full h-full object-cover"
+                            iconClassName="w-4 h-4"
                           />
                         </div>
                       ))}
@@ -1719,7 +1706,15 @@ export const AdminInstituicoes: React.FC<AdminInstituicoesProps> = ({
                 {/* Director & Estatísticas */}
                 <div className="grid grid-cols-2 gap-2 bg-slate-50 p-2 rounded-lg border border-slate-100 text-[11px]">
                   <div className="flex items-center gap-2 min-w-0">
-                    <img src={dirFoto} alt="Director" className="w-7 h-7 rounded-full object-cover border border-slate-300 shrink-0" />
+                    <div className="w-7 h-7 rounded-full overflow-hidden border border-slate-300 shrink-0 bg-slate-100">
+                      <SafeImage
+                        src={dirFoto}
+                        alt="Director"
+                        fallbackType="person"
+                        className="w-full h-full object-cover"
+                        iconClassName="w-3.5 h-3.5"
+                      />
+                    </div>
                     <div className="min-w-0">
                       <span className="text-[9px] text-slate-400 font-bold block uppercase truncate">Responsável</span>
                       <p className="font-bold text-slate-800 text-[11px] truncate">{dirNome}</p>
@@ -1811,15 +1806,16 @@ export const AdminInstituicoes: React.FC<AdminInstituicoesProps> = ({
               <tr key={inst.id} className="hover:bg-slate-50 transition-colors">
                 <td className="p-3">
                   <div className="flex items-start gap-2.5">
-                    {/* Miniatura de Fotos da Instituição (Mínimo 2 fotos) */}
+                    {/* Miniatura de Fotos da Instituição */}
                     <div className="flex -space-x-2 shrink-0 mt-0.5">
-                      {(inst.imagens && inst.imagens.length > 0 ? inst.imagens.slice(0, 2) : getDefaultCategoryPhotos(inst.categoria)).map((imgUrl, fIdx) => (
-                        <div key={fIdx} className="w-8 h-8 rounded-lg overflow-hidden border-2 border-white shadow-xs bg-slate-200 shrink-0">
-                          <img 
-                            src={imgUrl} 
-                            alt="" 
-                            className="w-full h-full object-cover" 
-                            onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
+                      {[0, 1].map((fIdx) => (
+                        <div key={fIdx} className="w-8 h-8 rounded-lg overflow-hidden border-2 border-white shadow-xs bg-slate-100 shrink-0">
+                          <SafeImage
+                            src={inst.imagens?.[fIdx]}
+                            alt=""
+                            fallbackType="building"
+                            className="w-full h-full object-cover"
+                            iconClassName="w-3.5 h-3.5"
                           />
                         </div>
                       ))}
@@ -1835,7 +1831,7 @@ export const AdminInstituicoes: React.FC<AdminInstituicoesProps> = ({
                           {inst.tipo_gestao}
                         </span>
                         <span className="text-[9px] px-1.5 py-0.2 bg-slate-100 text-slate-600 rounded font-bold">
-                          {(inst.imagens?.length || 2)} fotos
+                          {inst.imagens?.length || 0} fotos
                         </span>
                         {inst.documento_pdf && (
                           <a
@@ -1860,11 +1856,13 @@ export const AdminInstituicoes: React.FC<AdminInstituicoesProps> = ({
 
                 <td className="p-3">
                   <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-full overflow-hidden bg-slate-200 shrink-0 border border-slate-300">
-                      <img 
-                        src={inst.director?.fotoUrl || inst.director?.foto || inst.fotoUrl || inst.coordenadores[0]?.foto || getDefaultDirectorPhoto(0)} 
-                        alt="Director" 
-                        className="w-full h-full object-cover" 
+                    <div className="w-8 h-8 rounded-full overflow-hidden bg-slate-100 shrink-0 border border-slate-300">
+                      <SafeImage
+                        src={inst.director?.fotoUrl || inst.director?.foto || inst.fotoUrl || inst.coordenadores[0]?.foto}
+                        alt="Director"
+                        fallbackType="person"
+                        className="w-full h-full object-cover"
+                        iconClassName="w-4 h-4"
                       />
                     </div>
                     <div>
