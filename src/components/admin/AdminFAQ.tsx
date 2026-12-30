@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { HelpCircle, Plus, Edit3, Trash2, CheckCircle2, Tag, Search, Eye, X } from 'lucide-react';
 import { getStoredFaqs, saveFaqsList, StoredFAQItem } from '../../data/municipalStore';
-import { isPhpModuleEnabled } from '../../services/phpApiClient';
 import {
   apiListarFaqsPhp,
   apiSalvarFaqPhp,
@@ -27,7 +26,7 @@ export const AdminFAQ: React.FC<AdminFAQProps> = ({ onShowFeedback, userRole }) 
   const [category, setCategory] = useState('Atendimento & Documentos');
 
   const loadFaqs = async () => {
-    if (isPhpModuleEnabled('faqs')) {
+    if (true) {
       try {
         const res = await apiListarFaqsPhp();
         const mapped = Array.isArray(res?.data) ? res.data.map(mapFaqFromPhp) as StoredFAQItem[] : [];
@@ -82,7 +81,7 @@ export const AdminFAQ: React.FC<AdminFAQProps> = ({ onShowFeedback, userRole }) 
       return;
     }
 
-    if (isPhpModuleEnabled('faqs')) {
+    if (true) {
       try {
         await apiSalvarFaqPhp({
           ...(editingId && /^\d+$/.test(String(editingId)) ? { id: Number(editingId) } : {}),
@@ -143,7 +142,7 @@ export const AdminFAQ: React.FC<AdminFAQProps> = ({ onShowFeedback, userRole }) 
     }
 
     if (confirm('Tem a certeza que deseja eliminar esta pergunta frequente? Ela deixará de aparecer no Portal Público.')) {
-      if (isPhpModuleEnabled('faqs')) {
+      if (true) {
         try {
           await apiEliminarFaqPhp(id);
           await loadFaqs();
@@ -187,10 +186,11 @@ export const AdminFAQ: React.FC<AdminFAQProps> = ({ onShowFeedback, userRole }) 
           </div>
 
           <button 
+            type="button"
             onClick={handleOpenAddModal}
-            className="px-4 py-2 bg-[#1054A3] hover:bg-blue-700 text-white rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-xs shrink-0"
+            className="w-full sm:w-auto px-4 py-2.5 bg-[#1054A3] hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-colors"
           >
-            <Plus className="w-4 h-4 text-amber-400" />
+            <Plus className="w-4 h-4" />
             <span>Nova Pergunta</span>
           </button>
         </div>

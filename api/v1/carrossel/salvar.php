@@ -53,12 +53,16 @@ try {
     $db->beginTransaction();
 
     if ($id > 0) {
-        $chk = $db->prepare('SELECT id FROM carrossel_slides WHERE id = :id LIMIT 1');
+        $chk = $db->prepare('SELECT id, imagem_doc_id FROM carrossel_slides WHERE id = :id LIMIT 1');
         $chk->execute([':id' => $id]);
-        if (!$chk->fetch()) {
+        $existing = $chk->fetch();
+        if (!$existing) {
             $db->rollBack();
             sendJsonResponse(false, 'Slide não encontrado.', null, 404);
         }
+        $effectiveDocId = array_key_exists('imagem_doc_id', $input)
+            ? ($imagemDocId !== null ? $imagemDocId : (!empty($input['limpar_imagem']) ? null : ($existing['imagem_doc_id'] !== null ? (int)$existing['imagem_doc_id'] : null)))
+            : ($existing['imagem_doc_id'] !== null ? (int)$existing['imagem_doc_id'] : null);
         $upd = $db->prepare(
             'UPDATE carrossel_slides
              SET etiqueta = :etiq, titulo = :titulo, subtitulo = :sub,
@@ -72,7 +76,7 @@ try {
             ':titulo' => mb_substr($titulo, 0, 200),
             ':sub'    => $subtitulo,
             ':foco'   => $foco,
-            ':doc_id' => $imagemDocId,
+            ':doc_id' => $effectiveDocId,
             ':link'   => $linkDestino,
             ':ordem'  => $ordem,
             ':ativo'  => $ativo,

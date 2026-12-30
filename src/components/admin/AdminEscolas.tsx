@@ -8,9 +8,8 @@ import {
   Escola, 
   getStoredSchools, 
   saveSchoolsList, 
-  ESCOLAS_INICIAIS,
   getDefaultCategoryPhotos,
-  sincronizarInstituicoesComFirestore,
+  sincronizarInstituicoesComMySQL,
   addProtocolo,
   CitizenProtocol
 } from '../../data/municipalStore';
@@ -84,9 +83,9 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
   const [cursos, setCursos] = useState('');
   const [infraestruturas, setInfraestruturas] = useState('');
 
-  const [alunosQtd, setAlunosQtd] = useState<number>(500);
-  const [funcionariosQtd, setFuncionariosQtd] = useState<number>(20);
-  const [salasQtd, setSalasQtd] = useState<number>(12);
+  const [alunosQtd, setAlunosQtd] = useState<number>(0);
+  const [funcionariosQtd, setFuncionariosQtd] = useState<number>(0);
+  const [salasQtd, setSalasQtd] = useState<number>(0);
 
   const [telefone, setTelefone] = useState('');
   const [email, setEmail] = useState('');
@@ -107,7 +106,7 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
 
   useEffect(() => {
     loadData();
-    sincronizarInstituicoesComFirestore().then(() => loadData()).catch(() => {});
+    sincronizarInstituicoesComMySQL().then(() => loadData()).catch(() => {});
     window.addEventListener('municipal_schools_changed', loadData);
     window.addEventListener('municipal_instituicoes_changed', loadData);
     return () => {
@@ -138,11 +137,11 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
     setFoto2Input('');
     setFoto3Input('');
     setCursos('');
-    setInfraestruturas('Salas de Aula Climatizadas, Gabinete de Coordenação, Instalações Sanitárias');
-    setAlunosQtd(450);
-    setFuncionariosQtd(18);
-    setSalasQtd(10);
-    setTelefone('+244 923 000 000');
+    setInfraestruturas('');
+    setAlunosQtd(0);
+    setFuncionariosQtd(0);
+    setSalasQtd(0);
+    setTelefone('');
     setEmail('');
     setHorario('07:30 - 17:30 (Segunda a Sexta-feira)');
     setImagemCapa('');
@@ -302,9 +301,9 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
         salas_qtd: Number(salasQtd) || 0
       },
       contactos: {
-        telefone: telefone.trim() || '+244 923 000 000',
-        email: email.trim() || `${nome.toLowerCase().replace(/[^a-z0-9]/g, '')}@edu.cacuaco.gov.ao`,
-        horario_atendimento: horario.trim() || '07:30 - 17:30 (Segunda a Sexta)'
+        telefone: telefone.trim(),
+        email: email.trim(),
+        horario_atendimento: horario.trim()
       },
       imagens: fotosFinais,
       ...( { status: statusEstado } as any)
@@ -419,15 +418,6 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
     }
   };
 
-  // Restaurar Lista Padrão
-  const handleResetDefault = () => {
-    if (userRole === 'visualizador') return;
-    if (window.confirm('Deseja repor a lista inicial de escolas municipais de Cacuaco?')) {
-      saveSchoolsList(ESCOLAS_INICIAIS);
-      onShowFeedback('Rede escolar reposta para a lista oficial padrão.');
-    }
-  };
-
   const escolasFiltradas = escolas.filter(e => {
     // Isolamento estrito de instituição (Nível 4 ou 5)
     if (userInstituicoesIds && userInstituicoesIds.length > 0) {
@@ -464,8 +454,78 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
 
   // Se for Gestor de Instituição (Nível 4) ou Operador (Nível 5), apresenta a Visão Consolidada Direta da Instituição que cuida
   if (isGestorInstituicao || isOperador) {
-    const minhaEscola = escolasFiltradas[0] || escolas.find(e => e.id === 'escola-itttic') || escolas[0];
-    const dir = minhaEscola?.coordenadores?.[0];
+    const minhaEscola = escolasFiltradas[0] || escolas[0];
+
+    if (!minhaEscola) {
+      return (
+        <div className="space-y-6 animate-in fade-in duration-200">
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs text-center space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto">
+              <Building2 className="w-6 h-6" />
+            </div>
+            <div className="space-y-1 max-w-lg mx-auto">
+              <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
+                {userInstituicaoDesignada || 'Nenhuma Instituição Atribuída'}
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
+                Ainda não existe nenhuma escola carregada ou vinculada a esta conta na base de dados.
+                Os indicadores, oferta formativa, contactos e autorizações aparecerão aqui assim que a instituição for registada e associada ao seu perfil.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div className="bg-white border border-[#DEE2E6] rounded-xl p-4">
+              <span className="text-[10px] font-bold text-[#777777] uppercase tracking-wider">Alunos Matriculados</span>
+              <p className="text-2xl font-black text-[#1a1a1a] tracking-tight tabular-nums mt-1">0</p>
+              <p className="text-[11px] text-[#777777] mt-0.5 font-medium">Sem registos</p>
+            </div>
+            <div className="bg-white border border-[#DEE2E6] rounded-xl p-4">
+              <span className="text-[10px] font-bold text-[#777777] uppercase tracking-wider">Corpo Docente & Técnico</span>
+              <p className="text-2xl font-black text-[#1a1a1a] tracking-tight tabular-nums mt-1">0</p>
+              <p className="text-[11px] text-[#777777] mt-0.5 font-medium">Sem registos</p>
+            </div>
+            <div className="bg-white border border-[#DEE2E6] rounded-xl p-4">
+              <span className="text-[10px] font-bold text-[#777777] uppercase tracking-wider">Salas de Aula & Labs</span>
+              <p className="text-2xl font-black text-[#1a1a1a] tracking-tight tabular-nums mt-1">0</p>
+              <p className="text-[11px] text-[#777777] mt-0.5 font-medium">Sem registos</p>
+            </div>
+            <div className="bg-white border border-[#DEE2E6] rounded-xl p-4">
+              <span className="text-[10px] font-bold text-[#777777] uppercase tracking-wider">Turnos Ativos</span>
+              <p className="text-xs font-bold text-[#1a1a1a] mt-2">—</p>
+              <p className="text-[11px] text-[#777777] mt-0.5 font-medium">Não informado</p>
+            </div>
+          </div>
+
+          {isGestorInstituicao && (
+            <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-3">
+              <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+                <div className="p-1.5 bg-blue-50 text-[#1054A3] rounded-lg">
+                  <ShieldCheck className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                    Supervisão & Autorizações do Operador
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    Os pedidos submetidos pela Secretaria / Operador para aprovação aparecerão aqui.
+                  </p>
+                </div>
+              </div>
+              <div className="p-4 bg-slate-50 border border-slate-200/80 rounded-xl text-xs text-slate-500 text-center">
+                Sem pedidos pendentes de autorização no momento.
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const dir = minhaEscola.coordenadores?.[0];
+    const localizacaoTexto = [
+      minhaEscola.localizacao?.distrito,
+      minhaEscola.localizacao?.bairro
+    ].filter(Boolean).join(' — ');
 
     return (
       <div className="space-y-6 animate-in fade-in duration-200">
@@ -474,13 +534,17 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-blue-50 text-[#1054A3] border border-blue-200">
-                  {minhaEscola?.tipo_gestao ? minhaEscola.tipo_gestao.toUpperCase() : 'PÚBLICA'} • {minhaEscola?.nivel_ensino ? minhaEscola.nivel_ensino.toUpperCase() : 'MÉDIO'}
-                </span>
-                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200 flex items-center gap-1">
-                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                  <span>{(minhaEscola as any)?.status || 'Ativa e Regularizada'}</span>
-                </span>
+                {(minhaEscola.tipo_gestao || minhaEscola.nivel_ensino) && (
+                  <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-blue-50 text-[#1054A3] border border-blue-200">
+                    {[minhaEscola.tipo_gestao?.toUpperCase(), minhaEscola.nivel_ensino?.toUpperCase()].filter(Boolean).join(' • ')}
+                  </span>
+                )}
+                {(minhaEscola as any)?.status && (
+                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200 flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                    <span>{(minhaEscola as any).status}</span>
+                  </span>
+                )}
                 {isOperador && (
                   <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200 flex items-center gap-1">
                     <ShieldCheck className="w-3 h-3 text-[#1054A3]" />
@@ -489,12 +553,13 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
                 )}
               </div>
               <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-                {minhaEscola?.nome || userInstituicaoDesignada || 'Instituto Técnico de Telecomunicação (ITTTIC)'}
+                {minhaEscola.nome || userInstituicaoDesignada || 'Instituição de Ensino'}
               </h2>
               <p className="text-xs text-slate-500 flex items-center gap-1.5 pt-0.5">
                 <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 <span>
-                  {minhaEscola?.localizacao?.distrito || 'Sede'} — {minhaEscola?.localizacao?.bairro || 'Vila Sede'} ({minhaEscola?.localizacao?.rua || 'Avenida Principal'})
+                  {localizacaoTexto || 'Localização não informada'}
+                  {minhaEscola.localizacao?.rua ? ` (${minhaEscola.localizacao.rua})` : ''}
                 </span>
               </p>
             </div>
@@ -505,11 +570,13 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
                   Direção Geral
                 </span>
                 <p className="font-extrabold text-slate-900 text-sm">
-                  {dir?.nome || 'Custódio Martins'}
+                  {dir?.nome || 'Não atribuído'}
                 </p>
-                <p className="text-[11px] text-emerald-700 font-semibold">
-                  {dir?.estado || 'Em Exercício de Funções'}
-                </p>
+                {dir?.estado && (
+                  <p className="text-[11px] text-emerald-700 font-semibold">
+                    {dir.estado}
+                  </p>
+                )}
               </div>
 
               {(!isAdmin && !isReadOnly) && (
@@ -545,7 +612,7 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
                 <span className="text-[10px] font-bold text-[#777777] uppercase tracking-wider">Alunos Matriculados</span>
               </div>
               <p className="text-2xl font-black text-[#1a1a1a] tracking-tight tabular-nums">
-                {minhaEscola?.estatisticas?.alunos_qtd || 850}
+                {minhaEscola.estatisticas?.alunos_qtd ?? 0}
               </p>
               <p className="text-[11px] text-[#777777] mt-0.5 font-medium">Capacidade ativa e utentes</p>
             </div>
@@ -555,7 +622,7 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
                 <span className="text-[10px] font-bold text-[#777777] uppercase tracking-wider">Corpo Docente & Técnico</span>
               </div>
               <p className="text-2xl font-black text-[#1a1a1a] tracking-tight tabular-nums">
-                {minhaEscola?.estatisticas?.funcionarios_qtd || 38}
+                {minhaEscola.estatisticas?.funcionarios_qtd ?? 0}
               </p>
               <p className="text-[11px] text-[#777777] mt-0.5 font-medium">Professores e funcionários</p>
             </div>
@@ -565,7 +632,7 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
                 <span className="text-[10px] font-bold text-[#777777] uppercase tracking-wider">Salas de Aula & Labs</span>
               </div>
               <p className="text-2xl font-black text-[#1a1a1a] tracking-tight tabular-nums">
-                {minhaEscola?.estatisticas?.salas_qtd || 16}
+                {minhaEscola.estatisticas?.salas_qtd ?? 0}
               </p>
               <p className="text-[11px] text-[#777777] mt-0.5 font-medium">Salas ativas e oficinas</p>
             </div>
@@ -575,9 +642,11 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
                 <span className="text-[10px] font-bold text-[#777777] uppercase tracking-wider">Turnos Ativos</span>
               </div>
               <p className="text-xs font-bold text-[#1a1a1a] mt-1 truncate">
-                {minhaEscola?.turnos?.join(' • ') || 'Manhã • Tarde • Noite'}
+                {minhaEscola.turnos && minhaEscola.turnos.length > 0 ? minhaEscola.turnos.join(' • ') : '—'}
               </p>
-              <p className="text-[11px] text-[#777777] mt-0.5 font-medium truncate">{minhaEscola?.contactos?.horario_atendimento || '07:30 - 20:30'}</p>
+              <p className="text-[11px] text-[#777777] mt-0.5 font-medium truncate">
+                {minhaEscola.contactos?.horario_atendimento || 'Horário não informado'}
+              </p>
             </div>
           </div>
         </div>
@@ -605,7 +674,7 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
               )}
             </div>
             <div className="space-y-2">
-              {minhaEscola?.cursos && minhaEscola.cursos.length > 0 ? (
+              {minhaEscola.cursos && minhaEscola.cursos.length > 0 ? (
                 minhaEscola.cursos.map((curso, idx) => (
                   <div key={idx} className="flex items-center gap-2 bg-slate-50 p-2.5 rounded-lg border border-slate-100 text-xs font-semibold text-slate-800">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
@@ -613,8 +682,8 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
                   </div>
                 ))
               ) : (
-                <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-100 text-xs text-slate-600">
-                  Ensino Técnico Médio Profissional (Telecomunicações, Redes e Informática)
+                <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-100 text-xs text-slate-500">
+                  Sem cursos ou níveis de formação registados.
                 </div>
               )}
             </div>
@@ -641,7 +710,7 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
               )}
             </div>
             <div className="space-y-2">
-              {minhaEscola?.infraestruturas && minhaEscola.infraestruturas.length > 0 ? (
+              {minhaEscola.infraestruturas && minhaEscola.infraestruturas.length > 0 ? (
                 minhaEscola.infraestruturas.map((infra, idx) => (
                   <div key={idx} className="flex items-center gap-2 bg-slate-50 p-2.5 rounded-lg border border-slate-100 text-xs font-semibold text-slate-800">
                     <CheckCircle2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
@@ -649,8 +718,8 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
                   </div>
                 ))
               ) : (
-                <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-100 text-xs text-slate-600">
-                  Salas de aula climatizadas, Laboratórios técnicos, Biblioteca e Instalações sanitárias
+                <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-100 text-xs text-slate-500">
+                  Sem instalações ou infraestruturas registadas.
                 </div>
               )}
             </div>
@@ -679,15 +748,15 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
             <div className="space-y-2 text-xs">
               <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-lg border border-slate-100">
                 <span className="text-slate-500 font-medium">Telefone da Secretaria:</span>
-                <span className="font-bold text-slate-900">{minhaEscola?.contactos?.telefone || '+244 923 889 001'}</span>
+                <span className="font-bold text-slate-900">{minhaEscola.contactos?.telefone || 'Não informado'}</span>
               </div>
               <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-lg border border-slate-100">
                 <span className="text-slate-500 font-medium">E-mail Institucional:</span>
-                <span className="font-bold text-blue-700">{minhaEscola?.contactos?.email || 'geral@itttic.edu.ao'}</span>
+                <span className="font-bold text-blue-700">{minhaEscola.contactos?.email || 'Não informado'}</span>
               </div>
               <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-lg border border-slate-100">
                 <span className="text-slate-500 font-medium">Horário de Atendimento:</span>
-                <span className="font-bold text-slate-900">{minhaEscola?.contactos?.horario_atendimento || '07:30 - 20:30 (Segunda a Sexta-feira)'}</span>
+                <span className="font-bold text-slate-900">{minhaEscola.contactos?.horario_atendimento || 'Não informado'}</span>
               </div>
             </div>
           </div>
@@ -711,107 +780,8 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
                 </div>
               </div>
 
-              {/* Lista de Ações do Operador com Permitir / Negar */}
-              <div className="space-y-3">
-                {/* Item 1 */}
-                <div className="p-3.5 bg-slate-50/90 border border-slate-200/80 rounded-xl space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                          Pendente de Autorização
-                        </span>
-                        <span className="text-[11px] font-bold text-slate-900">
-                          Submissão de 14 Novas Matrículas (Ano Letivo 2026/2027)
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-600">
-                        Operador: <span className="font-semibold text-slate-800">Sara Bernardo (Secretaria)</span> • Submetido hoje às 09:30
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        Lote de estudantes para a 10ª classe nos cursos de Telecomunicações e Informática.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-200/60">
-                    <button
-                      type="button"
-                      onClick={() => onShowFeedback('Ação do Operador NEGADA pelo Diretor. Notificação enviada à secretaria.')}
-                      className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                      <span>Negar Ação</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onShowFeedback('Ação do Operador PERMITIDA e Homologada pelo Diretor com sucesso!')}
-                      className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-xs"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Permitir Ação</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Item 2 */}
-                <div className="p-3.5 bg-slate-50/90 border border-slate-200/80 rounded-xl space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                          Pendente de Autorização
-                        </span>
-                        <span className="text-[11px] font-bold text-slate-900">
-                          Proposta de Ajuste na Escala do 2º Turno (Tarde)
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-600">
-                        Operador: <span className="font-semibold text-slate-800">Sara Bernardo (Secretaria)</span> • Submetido ontem às 16:15
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        Remanejamento de 3 turmas para os Laboratórios 1 e 2 durante o período da tarde.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-200/60">
-                    <button
-                      type="button"
-                      onClick={() => onShowFeedback('Proposta de ajuste NEGADA pelo Diretor.')}
-                      className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                      <span>Negar Ação</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onShowFeedback('Proposta de ajuste PERMITIDA pelo Diretor!')}
-                      className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-xs"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Permitir Ação</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Item 3 (Permitido Anteriormente) */}
-                <div className="p-3 bg-emerald-50/50 border border-emerald-200/70 rounded-xl space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                        Permitido pelo Diretor
-                      </span>
-                      <span className="text-xs font-bold text-slate-900">
-                        Relatório Trimestral de Frequência e Aproveitamento
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-emerald-700 font-semibold">Hoje às 11:20</span>
-                  </div>
-                  <p className="text-[11px] text-slate-600">
-                    Operador: Sara Bernardo • Validado pelo Diretor Geral e arquivado na ficha institucional.
-                  </p>
-                </div>
+              <div className="p-4 bg-slate-50 border border-slate-200/80 rounded-xl text-xs text-slate-500 text-center">
+                Sem pedidos pendentes de autorização no momento.
               </div>
             </div>
           ) : (
@@ -1116,8 +1086,6 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
               <h3 className="text-base font-extrabold text-[#1054A3] uppercase tracking-wide">
                 {userRole === 'admin_geral' 
                   ? 'Supervisão Executiva da Rede Escolar' 
-                  : userRole === 'gestor_direcao'
-                  ? 'Supervisão da Rede Escolar (Direção da Educação)'
                   : 'Gestão da Rede Escolar e Institutos'}
               </h3>
             </div>
@@ -1125,31 +1093,20 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
               {userRole === 'admin_geral' 
                 ? 'Visão consolidada de todas as instituições de ensino do município (Consulta estruturada e dados oficiais).'
                 : userRole === 'gestor_direcao'
-                ? 'Supervisão das instituições da Direção e cadastro de novas unidades. Os dados internos são geridos pelos Gestores e Operadores Institucionais.'
+                ? 'Gerencie a rede escolar sob tutela da Direção Municipal da Educação e registe novas escolas ou institutos.'
                 : 'Consulte e retifique todas as informações estruturadas das escolas públicas, comparticipadas e privadas de Cacuaco.'}
             </p>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             {canRegisterSchool && (
-              <>
-                {isAdmin && (
-                  <button
-                    onClick={handleResetDefault}
-                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-colors cursor-pointer"
-                    title="Repor Lista Oficial Inicial"
-                  >
-                    Repor Dados Padrão
-                  </button>
-                )}
-                <button
-                  onClick={handleOpenCreateModal}
-                  className="px-4 py-2 bg-[#1054A3] hover:bg-blue-700 text-white text-xs font-bold uppercase tracking-wider rounded-lg flex items-center gap-1.5 cursor-pointer shadow-xs transition-all"
-                >
-                  <Plus className="w-4 h-4 text-amber-400" />
-                  <span>Registar Nova Escola</span>
-                </button>
-              </>
+              <button
+                onClick={handleOpenCreateModal}
+                className="px-4 py-2 bg-[#1054A3] hover:bg-blue-700 text-white text-xs font-bold uppercase tracking-wider rounded-lg flex items-center gap-1.5 cursor-pointer shadow-xs transition-all"
+              >
+                <Plus className="w-4 h-4 text-amber-400" />
+                <span>Registar Nova Escola</span>
+              </button>
             )}
           </div>
         </div>
@@ -1882,36 +1839,42 @@ export const AdminEscolas: React.FC<AdminEscolasProps> = ({
                   <span>Detalhes</span>
                 </button>
 
-                <div className="flex items-center gap-1.5">
-                  <button
-                    onClick={() => handleOpenEditModal(esc)}
-                    className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg flex items-center gap-1 cursor-pointer transition-colors"
-                    title="Editar"
-                  >
-                    <Edit className="w-3.5 h-3.5" />
-                    <span>Editar</span>
-                  </button>
+                {(!isAdmin && !isReadOnly) && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => handleOpenEditModal(esc)}
+                      className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg flex items-center gap-1 cursor-pointer transition-colors"
+                      title="Editar"
+                    >
+                      <Edit className="w-3.5 h-3.5" />
+                      <span>Editar</span>
+                    </button>
 
-                  <button
-                    onClick={() => handleDesativarSchool(esc.id, esc.nome, esc.status || 'Ativa')}
-                    className={`px-2.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1 cursor-pointer transition-colors ${
-                      esc.status === 'Inativa' 
-                        ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800' 
-                        : 'bg-amber-100 hover:bg-amber-200 text-amber-800'
-                    }`}
-                    title={esc.status === 'Inativa' ? 'Reativar no Explorer Público' : 'Desativar (Ocultar do Público)'}
-                  >
-                    <span>{esc.status === 'Inativa' ? 'Ativar' : 'Desativar'}</span>
-                  </button>
+                    {canDeleteSchool && (
+                      <>
+                        <button
+                          onClick={() => handleDesativarSchool(esc.id, esc.nome, esc.status || 'Ativa')}
+                          className={`px-2.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1 cursor-pointer transition-colors ${
+                            esc.status === 'Inativa' 
+                              ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800' 
+                              : 'bg-amber-100 hover:bg-amber-200 text-amber-800'
+                          }`}
+                          title={esc.status === 'Inativa' ? 'Reativar no Explorer Público' : 'Desativar (Ocultar do Público)'}
+                        >
+                          <span>{esc.status === 'Inativa' ? 'Ativar' : 'Desativar'}</span>
+                        </button>
 
-                  <button
-                    onClick={() => setSchoolToDelete({ id: esc.id, nome: esc.nome })}
-                    className="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold rounded-lg flex items-center gap-1 cursor-pointer transition-colors"
-                    title="Eliminar"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                        <button
+                          onClick={() => setSchoolToDelete({ id: esc.id, nome: esc.nome })}
+                          className="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold rounded-lg flex items-center gap-1 cursor-pointer transition-colors"
+                          title="Eliminar"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
 
             </div>

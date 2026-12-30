@@ -5,6 +5,11 @@ import {
   X, AlertCircle, ShoppingBag,
   ShieldCheck
 } from 'lucide-react';
+import {
+  apiListarCadastramentos,
+  apiSalvarCadastramento,
+  apiEliminarCadastramento
+} from '../../services/apiConfig';
 
 export interface EstabelecimentoComercial {
   id: string;
@@ -42,71 +47,11 @@ export const AdminPromocaoEconomica: React.FC<AdminPromocaoEconomicaProps> = ({
 
   const canManage = (isGestorDirecao || isAdmin) && !isReadOnly;
   const canEdit = (isGestorDirecao || isAdmin || isOperador) && !isReadOnly;
-  const [activeTab, setActiveTab] = useState<'estabelecimentos' | 'mercados' | 'programas'>('estabelecimentos');
   const [searchTerm, setSearchTerm] = useState('');
   const [tipoFilter, setTipoFilter] = useState('todos');
   const [statusFilter, setStatusFilter] = useState('todos');
 
-  const [estabelecimentos, setEstabelecimentos] = useState<EstabelecimentoComercial[]>(() => {
-    const saved = localStorage.getItem('municipal_comercio_data');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) { /* ignore */ }
-    }
-    return [
-      {
-        id: 'COM-001',
-        nome: 'Mercado Municipal do Kicolo (Setor Central)',
-        tipo: 'Mercado Municipal',
-        proprietario: 'Administração Municipal de Cacuaco',
-        nif: '5417002341',
-        telefone: '+244 923 111 222',
-        distrito: 'Kicolo',
-        bairro: 'Kicolo Central',
-        alvaraStatus: 'Válido',
-        taxaMensalKz: 15000,
-        dataRegisto: '15/01/2026'
-      },
-      {
-        id: 'COM-002',
-        nome: 'Supermercado Kero Cacuaco',
-        tipo: 'Supermercado',
-        proprietario: 'Grupo Anseba Comércio Geral SA',
-        nif: '5401089223',
-        telefone: '+244 923 333 444',
-        distrito: 'Sede',
-        bairro: 'Vila Sede',
-        alvaraStatus: 'Válido',
-        taxaMensalKz: 75000,
-        dataRegisto: '03/02/2026'
-      },
-      {
-        id: 'COM-003',
-        nome: 'Cantina Comercial Boa Esperança',
-        tipo: 'Cantina / Retalho',
-        proprietario: 'Mateus da Conceição Kiala',
-        nif: '003452119LA041',
-        telefone: '+244 944 555 666',
-        distrito: 'Mulenvos',
-        bairro: 'Boa Esperança',
-        alvaraStatus: 'Pendente',
-        taxaMensalKz: 5000,
-        dataRegisto: '20/03/2026'
-      },
-      {
-        id: 'COM-004',
-        nome: 'Armazéns Gerais de Abastecimento Cacuaco Sul',
-        tipo: 'Armazém Comercial',
-        proprietario: 'Sociedade Logística Angola Lda',
-        nif: '5419098712',
-        telefone: '+244 912 777 888',
-        distrito: 'Mulenvos',
-        bairro: 'Mulenvos de Baixo',
-        alvaraStatus: 'Válido',
-        taxaMensalKz: 120000,
-        dataRegisto: '12/04/2026'
-      }
-    ];
-  });
+  const [estabelecimentos, setEstabelecimentos] = useState<EstabelecimentoComercial[]>([]);
 
   const [showModal, setShowModal] = useState(false);
   const [editingItem, setEditingItem] = useState<EstabelecimentoComercial | null>(null);
@@ -123,8 +68,27 @@ export const AdminPromocaoEconomica: React.FC<AdminPromocaoEconomicaProps> = ({
   });
 
   useEffect(() => {
-    localStorage.setItem('municipal_comercio_data', JSON.stringify(estabelecimentos));
-  }, [estabelecimentos]);
+    apiListarCadastramentos()
+      .then((rows) => {
+        const mapped: EstabelecimentoComercial[] = rows.map((r: any) => ({
+          id: String(r.id),
+          nome: r.nomeFantasia || r.razaoSocial || '',
+          tipo: (r.tipoEstabelecimento === 'mercado' ? 'Mercado Municipal' : r.tipoEstabelecimento === 'supermercado' ? 'Supermercado' : r.tipoEstabelecimento === 'armazem' ? 'Armazém Comercial' : 'Cantina / Retalho') as EstabelecimentoComercial['tipo'],
+          proprietario: r.responsavelNome || r.razaoSocial || '',
+          nif: r.nif || '',
+          telefone: r.telefone || '',
+          distrito: r.distrito || 'Sede',
+          bairro: r.bairro || '',
+          alvaraStatus: (r.estado === 'aprovado' || r.estado === 'validado' ? 'Válido' : r.estado === 'suspenso' ? 'Suspenso' : 'Pendente') as EstabelecimentoComercial['alvaraStatus'],
+          taxaMensalKz: 0,
+          dataRegisto: String(r.dataSubmissao || '').slice(0, 10)
+        }));
+        setEstabelecimentos(mapped);
+      })
+      .catch((err: any) => {
+        onShowFeedback(`Erro ao carregar estabelecimentos da API PHP: ${err?.message || 'indisponível.'}`);
+      });
+  }, []);
 
   const handleOpenNew = () => {
     setEditingItem(null);
@@ -148,31 +112,54 @@ export const AdminPromocaoEconomica: React.FC<AdminPromocaoEconomicaProps> = ({
     setShowModal(true);
   };
 
-  const handleDelete = (id: string) => {
-    if (confirm('Tem certeza que deseja remover este registo comercial?')) {
-      setEstabelecimentos(prev => prev.filter(e => e.id !== id));
-      onShowFeedback('Registo comercial removido com sucesso.');
+  const handleDelete = async (id: string) => {
+    if (!confirm('Tem certeza que deseja remover este registo comercial?')) return;
+    const res = await apiEliminarCadastramento(id);
+    if (!res.success) {
+      onShowFeedback(`Erro ao remover registo comercial na API PHP: ${res.message || 'serviço indisponível.'}`);
+      return;
     }
+    setEstabelecimentos(prev => prev.filter(e => e.id !== id));
+    onShowFeedback('Registo comercial removido com sucesso.');
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.nome || !formData.proprietario) {
-      alert('Preencha os campos obrigatórios.');
+      onShowFeedback('Preencha os campos obrigatórios.');
       return;
     }
 
+    let savedId = editingItem?.id || `COM-${Date.now()}`;
+    const res = await apiSalvarCadastramento({
+      id: editingItem?.id,
+      nomeFantasia: formData.nome,
+      razaoSocial: formData.nome,
+      responsavelNome: formData.proprietario,
+      tipoEstabelecimento: formData.tipo === 'Mercado Municipal' ? 'mercado' : formData.tipo === 'Armazém Comercial' ? 'armazem' : 'loja',
+      nif: formData.nif,
+      telefone: formData.telefone,
+      distrito: formData.distrito,
+      bairro: formData.bairro,
+      alvara_status: formData.alvaraStatus === 'Válido' ? 'valido' : 'pendente'
+    });
+    if (!res.sucesso) {
+      onShowFeedback(`Erro ao guardar registo comercial na API PHP: ${res.message || 'serviço indisponível.'}`);
+      return;
+    }
+    if (res.id) savedId = res.id;
+
     if (editingItem) {
-      setEstabelecimentos(prev => prev.map(e => e.id === editingItem.id ? { ...e, ...formData } as EstabelecimentoComercial : e));
+      setEstabelecimentos(prev => prev.map(e => e.id === editingItem.id ? { ...e, ...formData, id: savedId } as EstabelecimentoComercial : e));
       onShowFeedback(`Registo comercial "${formData.nome}" atualizado.`);
     } else {
       const newItem: EstabelecimentoComercial = {
-        id: `COM-00${estabelecimentos.length + 1}`,
+        id: savedId,
         nome: formData.nome!,
         tipo: formData.tipo as any,
         proprietario: formData.proprietario!,
         nif: formData.nif || 'Pendente',
-        telefone: formData.telefone || '+244 900 000 000',
+        telefone: formData.telefone || '',
         distrito: formData.distrito || 'Sede',
         bairro: formData.bairro || 'Vila Sede',
         alvaraStatus: (formData.alvaraStatus as any) || 'Válido',

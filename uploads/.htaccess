@@ -1,0 +1,49 @@
+# =====================================================================
+# PROTEÇÃO DO DIRETÓRIO DE UPLOADS — APACHE 2.2 / 2.4 (AngoWeb / cPanel)
+# Impede execução de PHP/scripts e listagem de diretórios,
+# preservando a leitura normal de imagens e documentos autorizados.
+# =====================================================================
+
+<IfModule mod_autoindex.c>
+  Options -Indexes
+</IfModule>
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+</IfModule>
+
+# Impede execução de scripts caso o servidor tenha mod_php ativo
+<IfModule mod_php7.c>
+  php_flag engine off
+</IfModule>
+<IfModule mod_php.c>
+  php_flag engine off
+</IfModule>
+
+# Desativa handlers de script em ficheiros enviados
+<IfModule mod_mime.c>
+  RemoveHandler .php .php3 .php4 .php5 .php7 .php8 .phtml .phar .cgi .pl .py .sh .asp .aspx .jsp
+  RemoveType .php .php3 .php4 .php5 .php7 .php8 .phtml .phar
+</IfModule>
+
+# Bloqueia acesso HTTP direto a scripts executáveis e ficheiros de controlo
+<FilesMatch "\.(?i:php[0-9]?|phtml|phar|cgi|pl|py|sh|asp|aspx|jsp|htaccess|htpasswd|ini|env|sql|log)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+# Compatibilidade Apache CGI/FastCGI: bloqueia qualquer extensão perigosa mesmo dupla (ex.: foto.php.jpg -> já sanitizada pelo PHP, extra defesa)
+<FilesMatch "(?i)\.ph(p[0-9]?|tml|ar)\.">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>

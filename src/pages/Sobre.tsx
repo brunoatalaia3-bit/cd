@@ -3,7 +3,7 @@ import { Landmark, MapPin, Users, History, Anchor } from 'lucide-react';
 import { Breadcrumb } from '../components/Breadcrumb';
 import { SectionTitle } from '../components/SectionTitle';
 import { StatisticCard } from '../components/StatisticCard';
-import { getSobreData, SobreData, getDynamicStatistics } from '../data/municipalStore';
+import { getSobreData, SobreData, getDynamicStatistics, sincronizarConfiguracoesPortalPhp } from '../data/municipalStore';
 import { StatisticItem } from '../types';
 
 export const Sobre: React.FC = () => {
@@ -17,7 +17,11 @@ export const Sobre: React.FC = () => {
       setSobreData(getSobreData());
       setStatistics(getDynamicStatistics());
     };
+
+    void sincronizarConfiguracoesPortalPhp().then(handleDataChange);
+
     window.addEventListener('municipal_data_changed', handleDataChange);
+    window.addEventListener('municipal_sobre_changed', handleDataChange);
     window.addEventListener('municipal_statistics_changed', handleDataChange);
     window.addEventListener('municipal_health_changed', handleDataChange);
     window.addEventListener('municipal_schools_changed', handleDataChange);
@@ -25,6 +29,7 @@ export const Sobre: React.FC = () => {
     window.addEventListener('municipal_protocolos_changed', handleDataChange);
     return () => {
       window.removeEventListener('municipal_data_changed', handleDataChange);
+      window.removeEventListener('municipal_sobre_changed', handleDataChange);
       window.removeEventListener('municipal_statistics_changed', handleDataChange);
       window.removeEventListener('municipal_health_changed', handleDataChange);
       window.removeEventListener('municipal_schools_changed', handleDataChange);

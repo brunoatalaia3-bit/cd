@@ -19,16 +19,26 @@ if ($email === '' || $senha === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)
 
 try {
     $db = getDatabaseConnection();
+    $clientIp = getRequestIp() ?? '0.0.0.0';
+
+    if (isLoginRateLimited($db, $email, $clientIp)) {
+        sendJsonResponse(false, 'Demasiadas tentativas falhadas. Aguarde 15 minutos antes de tentar novamente.', null, 429);
+    }
+
     $stmt = $db->prepare(
         "SELECT
             u.id, u.perfil_id, u.ambito, u.direcao_id, u.departamento_id, u.instituicao_id,
-            u.nome_completo, u.nome_utilizador, u.email, u.cargo, u.senha_hash,
+            u.nome_completo, u.nome_utilizador, u.email, u.telefone, u.cargo, u.foto_doc_id, u.senha_hash,
             u.must_change_password, u.estado,
             p.codigo AS perfil_codigo, p.nome AS perfil_nome, p.ativo AS perfil_ativo,
-            ica.instituicao_id AS coordenador_instituicao_ativa_id
+            ica.instituicao_id AS coordenador_instituicao_ativa_id,
+            i.id AS instituicao_valida_id,
+            df.uuid_publico AS foto_uuid, df.url_externa_legada AS foto_legada
          FROM utilizadores u
          JOIN perfis_acesso p ON p.id = u.perfil_id
          LEFT JOIN instituicao_coordenador_ativo ica ON ica.utilizador_id = u.id
+         LEFT JOIN instituicoes i ON i.id = COALESCE(ica.instituicao_id, u.instituicao_id) AND i.eliminado_em IS NULL
+         LEFT JOIN documentos df ON df.id = u.foto_doc_id AND df.eliminado_em IS NULL
          WHERE LOWER(u.email) = :email AND u.eliminado_em IS NULL
          LIMIT 1"
     );
@@ -36,14 +46,23 @@ try {
     $user = $stmt->fetch();
 
     if (!$user || !password_verify($senha, (string)$user['senha_hash'])) {
+        recordLoginAttempt($db, $email, $clientIp, false);
         logAudit($db, $user ? (int)$user['id'] : null, 'LOGIN_FALHA', 'auth', 'utilizadores', $user ? (int)$user['id'] : null, 'Tentativa de autenticação falhada.');
         sendJsonResponse(false, 'Credenciais inválidas.', null, 401);
     }
 
     if ($user['estado'] !== 'ativo' || (int)$user['perfil_ativo'] !== 1) {
         logAudit($db, (int)$user['id'], 'LOGIN_BLOQUEADO', 'auth', 'utilizadores', (int)$user['id'], 'Tentativa de acesso com conta não ativa.');
-        sendJsonResponse(false, 'Esta conta não está ativa. Contacte o Administrador Geral.', null, 403);
+        sendJsonResponse(false, 'Esta conta não está ativa ou aguarda associação/ativação pelo Administrador Geral.', null, 403);
     }
+
+    if (($user['perfil_codigo'] === 'coordenador_instituicao' || $user['ambito'] === 'instituicao') && empty($user['instituicao_valida_id'])) {
+        logAudit($db, (int)$user['id'], 'LOGIN_BLOQUEADO_SEM_INSTITUICAO', 'auth', 'utilizadores', (int)$user['id'], 'Tentativa de acesso de coordenador sem instituição válida e ativa.');
+        sendJsonResponse(false, 'Esta conta de coordenador não está vinculada a nenhuma escola ou instituição ativa.', null, 403);
+    }
+
+    clearFailedLoginAttempts($db, $email, $clientIp);
+    recordLoginAttempt($db, $email, $clientIp, true);
 
     $rawToken = generateSessionToken();
     $tokenHash = hashSessionToken($rawToken);
@@ -84,7 +103,12 @@ try {
             'id'                           => (int)$user['id'],
             'nome'                         => $user['nome_completo'],
             'email'                        => $user['email'],
+            'telefone'                     => $user['telefone'] ?? '',
             'cargo'                        => $user['cargo'],
+            'fotoDocId'                    => $user['foto_doc_id'] !== null ? (int)$user['foto_doc_id'] : null,
+            'fotoUrl'                      => !empty($user['foto_uuid'])
+                ? ('/api/v1/documentos/download.php?uuid=' . urlencode($user['foto_uuid']) . '&inline=1')
+                : ($user['foto_legada'] ?? ''),
             'perfil'                       => $user['perfil_codigo'],
             'perfilNome'                   => $user['perfil_nome'],
             'ambito'                       => $user['ambito'],

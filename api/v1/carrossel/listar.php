@@ -20,7 +20,7 @@ try {
                 cs.ordem, cs.ativo, cs.atualizado_em,
                 d.uuid_publico AS imagem_uuid, d.url_externa_legada AS imagem_url_legada
          FROM carrossel_slides cs
-         LEFT JOIN documentos d ON d.id = cs.imagem_doc_id
+         LEFT JOIN documentos d ON d.id = cs.imagem_doc_id AND d.eliminado_em IS NULL
          {$whereSql}
          ORDER BY cs.ordem ASC, cs.id ASC"
     );
@@ -32,7 +32,7 @@ try {
         $r['ordem'] = (int)$r['ordem'];
         $r['ativo'] = (int)$r['ativo'] === 1;
         $r['imagem_url'] = !empty($r['imagem_uuid'])
-            ? ('/api/v1/documentos/download.php?uuid=' . urlencode($r['imagem_uuid']))
+            ? ('/api/v1/documentos/download.php?uuid=' . urlencode($r['imagem_uuid']) . '&inline=1')
             : ($r['imagem_url_legada'] ?? '');
     }
     unset($r);

@@ -6,7 +6,7 @@ import {
   Search, Eye, Settings, ShieldAlert, Key, Building2, RefreshCw, Filter, Clock,
   Calendar, Image, Folder, Activity, Globe, Menu, X, ChevronDown, ChevronRight, Layers, ShieldCheck, UserCheck,
   Phone, HelpCircle, Landmark, Check, HeartPulse, ArrowRight, ArrowUpRight, AlertCircle, Inbox, CheckSquare,
-  FileCheck2, Send, CornerDownRight, BarChart2, Truck, Store, Bookmark, FileDown, Smartphone, ClipboardList, Mail, Database
+  Send, CornerDownRight, BarChart2, Truck, Store, Bookmark, FileDown, Smartphone, ClipboardList, Mail, Database
 } from 'lucide-react';
 import { CacuacoLogo } from '../../components/CacuacoLogo';
 import { AdminUtilizadores } from '../../components/admin/AdminUtilizadores';
@@ -18,22 +18,21 @@ import {
   canPerformAction, 
   isModuleAllowed, 
   LISTA_DIRECOES_MUNICIPAIS,
-  filterDirectionsByScope,
-  filterInstitutionsByScope,
   isMatchingDirecaoId,
   normalizeDirecaoId,
+  normalizeNivelAcesso,
+  resolveDirecaoFromUser,
   resolveDirecaoConfigKey,
+  setDirecoesCatalogCache,
+  DirecaoCatalogEntry,
   matchesProtocolToDirecao
 } from '../../utils/rbac';
 import { AdminEventos } from '../../components/admin/AdminEventos';
 import { AdminGaleria } from '../../components/admin/AdminGaleria';
 import { AdminCarrossel } from '../../components/admin/AdminCarrossel';
 import { AdminConfiguracoes } from '../../components/admin/AdminConfiguracoes';
-import { AdminArquivos } from '../../components/admin/AdminArquivos';
-import { AdminDirecoes } from '../../components/admin/AdminDirecoes';
 import { AdminNoticias } from '../../components/admin/AdminNoticias';
 import { AdminEscolas } from '../../components/admin/AdminEscolas';
-import { AdminInstituicoes } from '../../components/admin/AdminInstituicoes';
 import { AdminFAQ } from '../../components/admin/AdminFAQ';
 import { AdminTransportesModule } from '../../components/admin/AdminTransportesModule';
 import { AdminPromocaoEconomica } from '../../components/admin/AdminPromocaoEconomica';
@@ -42,16 +41,13 @@ import { AdminAgriculturaSection } from '../../components/admin/AdminAgricultura
 import { AdminAcaoSocialSection } from '../../components/admin/AdminAcaoSocialSection';
 import { AdminComunicacoesSMS } from '../../components/admin/AdminComunicacoesSMS';
 import { AdminAtendenteBalcao } from '../../components/admin/AdminAtendenteBalcao';
-import { AdminProtocolosDirecao } from '../../components/admin/AdminProtocolosDirecao';
 import { DirecaoExplorerPadrao } from '../../components/DirecaoExplorerPadrao';
-import { DIRECAO_CONFIGS } from '../../data/direcoesEntidadesData';
+import { DIRECAO_CONFIGS, getStoredDirecaoEntidades } from '../../data/direcoesEntidadesData';
 import { HealthExplorer } from '../../components/HealthExplorer';
-import { DIRECOES_MUNICIPAIS_DATA } from '../../data/direcoesData';
-import { getStoredNews, authenticateUser, UserAccountItem, getStoredUsers, saveStoredUsers, getStoredProtocols, getStoredComunicadosInstitucionais, markAllSmsAsRead } from '../../data/municipalStore';
-import { apiLoginAdmin, apiLogoutAdmin, USE_PHP_BACKEND, isPhpEnvironmentActive, isPhpModuleActive } from '../../services/apiConfig';
-import { isPhpModuleEnabled, phpRequest } from '../../services/phpApiClient';
+import { getStoredNews, getStoredUsers, getStoredProtocols, getStoredComunicadosInstitucionais, markAllSmsAsRead, getStoredInstituicoes, getStoredSchools, getStoredEvents, getStoredDirectGallery, getStoredFaqs, getStoredFiscalizacao, getStoredAgricultura, getStoredAcaoSocial } from '../../data/municipalStore';
+import { apiLoginAdmin, apiLogoutAdmin, apiObterSessaoAtual, apiAlterarSenha, apiGetEstatisticas, getPhpCatalogos } from '../../services/apiConfig';
 import { normalizeUserFromPhp } from '../../services/phpContracts';
-import { guardarSessao, limparSessao, obterTokenSessao } from '../../utils/session';
+import { carregarSessao, guardarSessao, limparSessao, obterTokenSessao } from '../../utils/session';
 import { AdminPerfilModal } from '../../components/admin/AdminPerfilModal';
 import { resolvePortalAssetUrl } from '../../utils/portalPaths';
 import { AdminExecutiveOverview } from '../../components/admin/AdminExecutiveOverview';
@@ -64,40 +60,15 @@ import { AdminDirecoesExecutivas } from '../../components/admin/AdminDirecoesExe
  * 3. PERMISSÕES (Visualizar, Criar, Editar, Eliminar, Aprovar, Administrar)
  */
 
-interface MockNoticia {
-  id: number;
-  titulo: string;
-  categoria: string;
-  data: string;
-  autor: string;
-  status: 'Publicado' | 'Rascunho';
-}
-
-interface MockEscola {
-  id: string;
-  nome: string;
-  director: string;
-  tipo: string;
-  alunos: number;
-  status: 'Ativa' | 'Em Manutenção';
-}
-
-interface MockMensagem {
-  id: number;
-  cidadao: string;
-  assunto: string;
-  data: string;
-  bairro: string;
-  status: 'Pendente' | 'Respondida';
-}
-
 export interface AdminUserSession {
   id: string;
   nome: string;
   cargo: string;
   email: string;
   senha?: string;
+  telefone?: string;
   foto?: string;
+  fotoDocId?: number | null;
   nivel: NivelAcesso;
   ambitoTipo: AmbitoTipo;
   direcaoId?: string;
@@ -108,6 +79,7 @@ export interface AdminUserSession {
   areaSetorial?: string;
   direcaoNome?: string;
   instituicaoDesignada?: string;
+  mustChangePassword?: boolean;
 }
 
 export interface MinhaAtividadeItem {
@@ -183,60 +155,51 @@ export type MainMenuType =
   | 'configuracoes';
 
 export const AdminPage: React.FC = () => {
-  // Estado de Autenticação (Requer Login Seguro para Aceder ao Painel)
+  // Estado de Autenticação (Sessão exclusivamente em sessionStorage validada por /api/v1/auth/me.php)
+  const EMPTY_UNAUTH_SESSION: AdminUserSession = {
+    id: '',
+    nome: '',
+    cargo: '',
+    email: '',
+    nivel: 'atendente',
+    ambitoTipo: 'municipio',
+    ambito: '',
+    permissoes: [],
+    badge: ''
+  };
+
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    try {
-      const stored = localStorage.getItem('cacuaco_active_user_session');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        return !!parsed && !!parsed.email;
-      }
-    } catch {}
-    return false;
+    const sess = carregarSessao();
+    return Boolean(sess?.user?.email && sess?.token);
   });
   const [loginEmail, setLoginEmail] = useState('');
   const [loginSenha, setLoginSenha] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [forcePwdAtual, setForcePwdAtual] = useState('');
+  const [forcePwdNova, setForcePwdNova] = useState('');
+  const [forcePwdConfirm, setForcePwdConfirm] = useState('');
+  const [forcePwdError, setForcePwdError] = useState('');
+  const [forcePwdSaving, setForcePwdSaving] = useState(false);
 
-  // Utilizador Ativo na Sessão (Preenchido dinamicamente após login)
+  // Utilizador Ativo na Sessão (preenchido apenas após autenticação PHP real)
   const [userSession, setUserSession] = useState<AdminUserSession>(() => {
-    try {
-      const stored = localStorage.getItem('cacuaco_active_user_session');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed && parsed.email) return parsed;
-      }
-    } catch {}
-    return {
-      id: '1',
-      nome: 'Francisco João',
-      cargo: 'Administrador Municipal',
-      email: 'admin.geral@cacuaco.gov.ao',
-      nivel: 'admin_geral',
-      ambitoTipo: 'municipio',
-      ambito: 'Município (Geral)',
-      permissoes: ['visualizar'],
-      badge: 'Administrador'
-    };
+    const sess = carregarSessao();
+    if (sess?.user?.email) {
+      const normalized = normalizeNivelAcesso((sess.user as any).nivel ?? (sess.user as any).nivel_acesso);
+      return {
+        ...(sess.user as AdminUserSession),
+        nivel: (normalized === 'desconhecido' ? '' : normalized) as NivelAcesso
+      };
+    }
+    return EMPTY_UNAUTH_SESSION;
   });
 
-  // Sincronizar sessão ativa no LocalStorage para que outros componentes (ex: Footer) saibam se o Gestor de Conteúdo está ligado
+  // Notificar componentes dependentes da sessão (armazenamento estrito em sessionStorage)
   useEffect(() => {
-    if (isAuthenticated && userSession) {
-      try {
-        localStorage.setItem('cacuaco_active_user_session', JSON.stringify(userSession));
-        window.dispatchEvent(new Event('cacuaco_session_changed'));
-      } catch (e) {
-        console.error('Erro ao guardar sessão ativa:', e);
-      }
-    } else {
-      try {
-        localStorage.removeItem('cacuaco_active_user_session');
-        window.dispatchEvent(new Event('cacuaco_session_changed'));
-      } catch (e) {
-        console.error('Erro ao remover sessão ativa:', e);
-      }
+    if (isAuthenticated && userSession?.email) {
+      guardarSessao(userSession, obterTokenSessao() || undefined, activeMainTab);
     }
+    window.dispatchEvent(new Event('cacuaco_session_changed'));
   }, [isAuthenticated, userSession]);
 
   // Encerrar sessão automaticamente quando a API PHP devolver HTTP 401 (sessão expirada/revogada)
@@ -245,6 +208,7 @@ export const AdminPage: React.FC = () => {
       const detail = (evt as CustomEvent<{ message?: string }>)?.detail;
       limparSessao();
       setIsAuthenticated(false);
+      setUserSession(EMPTY_UNAUTH_SESSION);
       setLoginError(detail?.message || 'A sua sessão expirou. Por favor, inicie sessão novamente.');
       setActiveMainTab('dashboard');
     };
@@ -252,21 +216,34 @@ export const AdminPage: React.FC = () => {
     return () => window.removeEventListener('cacuaco_session_expired', onSessionExpired);
   }, []);
 
-  // Restaurar sessão HTTP-only / cookie no servidor PHP caso não exista cache local
+  // Validar/restaurar sessão diretamente no servidor PHP via /api/v1/auth/me.php
   useEffect(() => {
-    if (!isPhpModuleEnabled('auth') || isAuthenticated) return;
     let active = true;
-    phpRequest('auth/me.php', { ignoreUnauthorizedEvent: true })
+    apiObterSessaoAtual()
       .then((res) => {
-        if (!active || !res?.success || !res?.data) return;
-        const u = normalizeUserFromPhp(res.data);
-        const userNivel = (u.nivel_acesso as any) || (u.nivel as any) || 'gestor_direcao';
-        const userAmbitoTipo = u.ambitoTipo || 'municipio';
+        if (!active) return;
+        if (!res?.sucesso || !res?.user) {
+          if (isAuthenticated) {
+            limparSessao();
+            setIsAuthenticated(false);
+            setUserSession(EMPTY_UNAUTH_SESSION);
+          }
+          return;
+        }
+        const u = normalizeUserFromPhp(res.user);
+        const normalizedRestoreNivel = normalizeNivelAcesso(
+          res.user.perfil_codigo ?? res.user.perfil ?? res.user.nivel_acesso ?? res.user.nivel ?? u.nivel_acesso ?? u.nivel
+        );
+        const userNivel = (normalizedRestoreNivel === 'desconhecido' ? '' : normalizedRestoreNivel) as NivelAcesso;
+        const userAmbitoTipo = u.ambitoTipo || (userNivel === 'admin_geral' || userNivel === 'admin_auxiliar' ? 'municipio' : (u.direcaoId ? 'direcao' : 'municipio'));
         const sessionObj: AdminUserSession = {
-          id: String(u.id || '1'),
+          id: String(u.id || ''),
           nome: u.nome,
           cargo: u.cargo,
           email: u.email,
+          telefone: res.user.telefone || undefined,
+          foto: u.foto || res.user.fotoUrl || res.user.foto_url || undefined,
+          fotoDocId: res.user.fotoDocId ?? res.user.foto_doc_id ?? null,
           nivel: userNivel,
           ambitoTipo: userAmbitoTipo,
           direcaoId: u.direcaoId,
@@ -276,31 +253,39 @@ export const AdminPage: React.FC = () => {
           instituicaoDesignada: u.instituicaoDesignada,
           ambito: getAmbitoLabel(userAmbitoTipo, u.direcaoId, u.instituicoesIds),
           permissoes: u.permissoes || ['visualizar'],
-          badge: getRoleBadgeText(userNivel, u.direcaoId, u.instituicoesIds, u.instituicaoDesignada, u.cargo)
+          badge: normalizedRestoreNivel === 'desconhecido'
+            ? 'Perfil Não Reconhecido'
+            : getRoleBadgeText(userNivel, u.direcaoId, u.instituicoesIds, u.instituicaoDesignada, u.cargo),
+          mustChangePassword: Boolean(u.mustChangePassword)
         };
         setUserSession(sessionObj);
         guardarSessao(sessionObj, obterTokenSessao() || '', 'dashboard');
         setIsAuthenticated(true);
       })
       .catch(() => {
-        // Sem sessão cookie ativa no servidor PHP — mantém ecrã de login
+        // Sem sessão ativa no servidor PHP — mantém ecrã de login
       });
     return () => {
       active = false;
     };
-  }, [isAuthenticated]);
+  }, []);
 
   // NAVEGAÇÃO PRINCIPAL (EXATAMENTE 6 MENUS PRINCIPAIS)
   const [activeMainTab, setActiveMainTab] = useState<MainMenuType>('dashboard');
 
-  // SUB-ABAS DE NAVEGAÇÃO INTERNA
-  const [comunicacaoSubTab, setComunicacaoSubTab] = useState<'noticias' | 'carrossel' | 'eventos' | 'galeria' | 'faq'>('noticias');
-  const [servicosSubTab, setServicosSubTab] = useState<'servicos_guias' | 'protocolos_direcao' | 'comunicados_direcao' | 'mensagens' | 'contactos'>('servicos_guias');
+  // SUB-ABAS DE NAVEGAÇÃO INTERNA (CONTROLADAS PELO MENU LATERAL)
+  const [comunicacaoSubTab, setComunicacaoSubTab] = useState<'noticias' | 'propostas_noticias' | 'carrossel' | 'eventos' | 'propostas_eventos' | 'galeria' | 'faq'>('noticias');
+  const [servicosSubTab, setServicosSubTab] = useState<
+    'servicos_guias' | 'protocolos_direcao' | 'comunicados_direcao' | 'mensagens' | 'contactos' |
+    'atendimento_todos' | 'atendimento_sms' | 'atendimento_orgao' | 'atendimento_contactos' | 'atendimento_conselhos'
+  >('protocolos_direcao');
   const [estruturaSubTab, setEstruturaSubTab] = useState<
     'direcoes' | 'escolas' | 'hospitais' | 'transportes' | 'promocao' | 'social' | 'cultura' | 'energia' | 'infraestruturas' | 'agricultura' | 'fiscalizacao' | 'ambiente'
   >('direcoes');
   const [utilizadoresSubTab, setUtilizadoresSubTab] = useState<'utilizadores_contas'>('utilizadores_contas');
-  const [gestorDirecaoTab, setGestorDirecaoTab] = useState<'instituicoes' | 'ferramentas' | 'protocolos'>('instituicoes');
+  const [configuracoesSubTab, setConfiguracoesSubTab] = useState<'geral' | 'direcao' | 'sobre' | 'urgencias' | 'estatisticas' | 'editorial'>('direcao');
+  const [gestorDirecaoTab, setGestorDirecaoTab] = useState<'instituicoes' | 'ferramentas'>('instituicoes');
+  const [sectorSubTab, setSectorSubTab] = useState<string>('');
 
 
   // Identificação de Admin Geral / Admin Adjunto
@@ -399,6 +384,7 @@ export const AdminPage: React.FC = () => {
 
   // ESTADO DE EXPANSÃO DAS SUB-ABAS NO MENU LATERAL (Inicia aberto por padrão para facilitar navegação)
   const [expandedMenus, setExpandedMenus] = useState<Record<string, boolean>>({
+    dashboard: true,
     comunicacao: true,
     servicos: true,
     estrutura: true,
@@ -407,7 +393,9 @@ export const AdminPage: React.FC = () => {
   });
 
   useEffect(() => {
+    if (activeMainTab === 'dashboard') setExpandedMenus(prev => ({ ...prev, dashboard: true }));
     if (activeMainTab === 'comunicacao') setExpandedMenus(prev => ({ ...prev, comunicacao: true }));
+    if (activeMainTab === 'servicos') setExpandedMenus(prev => ({ ...prev, servicos: true }));
     if (activeMainTab === 'estrutura') setExpandedMenus(prev => ({ ...prev, estrutura: true }));
     if (activeMainTab === 'configuracoes') setExpandedMenus(prev => ({ ...prev, configuracoes: true }));
   }, [activeMainTab]);
@@ -420,43 +408,64 @@ export const AdminPage: React.FC = () => {
   }, [activeMainTab]);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
-  const [profileMenuOpen, setProfileMenuOpen] = useState<boolean>(false);
   const [showProfileModal, setShowProfileModal] = useState<boolean>(false);
-  const profileDropdownRef = useRef<HTMLDivElement>(null);
   const [noticiasCount, setNoticiasCount] = useState<number>(() => getStoredNews(true).length);
-
-  // Fechar dropdown de perfil ao clicar fora ou pressionar Escape
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (profileDropdownRef.current && !profileDropdownRef.current.contains(event.target as Node)) {
-        setProfileMenuOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setProfileMenuOpen(false);
-      }
-    };
-    if (profileMenuOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-      document.addEventListener('keydown', handleKeyDown);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [profileMenuOpen]);
+  const [escolasCount, setEscolasCount] = useState<number>(() => getStoredSchools().length);
+  const [direcoesCount, setDirecoesCount] = useState<number>(0);
+  const [catalogDirecoes, setCatalogDirecoes] = useState<DirecaoCatalogEntry[]>([]);
+  const [catalogDirecoesLoaded, setCatalogDirecoesLoaded] = useState<boolean>(false);
+  const [usersStats, setUsersStats] = useState<{ total: number; pendentes: number }>(() => {
+    const u = getStoredUsers();
+    return { total: u.length, pendentes: u.filter(item => item.status === 'Pendente').length };
+  });
 
   useEffect(() => {
-    const updateNewsCount = () => {
-      setNoticiasCount(getStoredNews(true).length);
+    const updateNewsCount = () => setNoticiasCount(getStoredNews(true).length);
+    const updateSchoolsCount = () => setEscolasCount(getStoredSchools().length);
+    const updateUsersStats = () => {
+      const u = getStoredUsers();
+      setUsersStats({ total: u.length, pendentes: u.filter(item => item.status === 'Pendente').length });
     };
+
     updateNewsCount();
+    updateSchoolsCount();
+    updateUsersStats();
+
     window.addEventListener('municipal_news_changed', updateNewsCount);
+    window.addEventListener('municipal_schools_changed', updateSchoolsCount);
+    window.addEventListener('municipal_instituicoes_changed', updateSchoolsCount);
+    window.addEventListener('cacuaco_users_changed', updateUsersStats);
+
     return () => {
       window.removeEventListener('municipal_news_changed', updateNewsCount);
+      window.removeEventListener('municipal_schools_changed', updateSchoolsCount);
+      window.removeEventListener('municipal_instituicoes_changed', updateSchoolsCount);
+      window.removeEventListener('cacuaco_users_changed', updateUsersStats);
     };
   }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    getPhpCatalogos()
+      .then((catalogs) => {
+        if (!active) return;
+        const dirs = Array.isArray(catalogs?.direcoes) ? catalogs.direcoes : [];
+        setDirecoesCatalogCache(dirs);
+        setCatalogDirecoes(dirs);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setCatalogDirecoesLoaded(true);
+      });
+    apiGetEstatisticas()
+      .then((res) => {
+        if (!active || !res?.sucesso || !res?.estatisticas) return;
+        setDirecoesCount(Number(res.estatisticas.total_direcoes ?? 0));
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [isAuthenticated]);
 
   useEffect(() => {
     if (mobileMenuOpen) {
@@ -494,10 +503,14 @@ export const AdminPage: React.FC = () => {
     }
 
     if (activeMainTab === 'comunicacao') {
-      const allowedCom: ('noticias' | 'carrossel' | 'eventos' | 'galeria' | 'faq')[] = [];
-      if (hasPermission('noticias')) allowedCom.push('noticias');
+      const allowedCom: ('noticias' | 'propostas_noticias' | 'carrossel' | 'eventos' | 'propostas_eventos' | 'galeria' | 'faq')[] = [];
+      if (hasPermission('noticias')) {
+        allowedCom.push('noticias', 'propostas_noticias');
+      }
       if (hasPermission('carrossel') || hasPermission('galeria')) allowedCom.push('carrossel');
-      if (hasPermission('eventos')) allowedCom.push('eventos');
+      if (hasPermission('eventos')) {
+        allowedCom.push('eventos', 'propostas_eventos');
+      }
       if (hasPermission('galeria')) allowedCom.push('galeria');
       if (hasPermission('faq')) allowedCom.push('faq');
       if (allowedCom.length > 0 && !allowedCom.includes(comunicacaoSubTab)) {
@@ -506,7 +519,17 @@ export const AdminPage: React.FC = () => {
     }
 
     if (activeMainTab === 'servicos') {
-      setServicosSubTab('comunicados_direcao');
+      const isPlataforma = userSession.nivel === 'admin_plataforma' || (userSession.nivel as string) === 'gestor_conteudo';
+      const isBalcao = userSession.nivel === 'atendimento_municipe' || userSession.nivel === 'atendente' || userSession.nivel === 'secretaria_geral';
+      if (isPlataforma) {
+        if (servicosSubTab !== 'comunicados_direcao') setServicosSubTab('comunicados_direcao');
+      } else if (isBalcao) {
+        if (!['atendimento_todos', 'atendimento_sms', 'atendimento_orgao', 'atendimento_contactos', 'atendimento_conselhos'].includes(servicosSubTab)) {
+          setServicosSubTab('atendimento_todos');
+        }
+      } else if (servicosSubTab !== 'protocolos_direcao' && servicosSubTab !== 'comunicados_direcao') {
+        setServicosSubTab('protocolos_direcao');
+      }
     }
 
     if (activeMainTab === 'estrutura') {
@@ -535,29 +558,9 @@ export const AdminPage: React.FC = () => {
     }
   }, [userSession, activeMainTab]);
 
-  // ESTADOS MOCK DE DADOS
-  const [noticias, setNoticias] = useState<MockNoticia[]>([
-    { id: 1, titulo: 'Inauguração do Novo Complexo Escolar no Kicolo', categoria: 'Educação', data: '22/07/2026', autor: 'Imprensa Cacuaco', status: 'Publicado' },
-    { id: 2, titulo: 'Campanha de Saneamento e Limpeza nos Bairros', categoria: 'Ambiente', data: '21/07/2026', autor: 'Administração', status: 'Publicado' },
-    { id: 3, titulo: 'Obras de Asfaltagem na Via Principal dos Mulenvos', categoria: 'Obras Públicas', data: '20/07/2026', autor: 'Imprensa Cacuaco', status: 'Publicado' }
-  ]);
-
-  const [escolas, setEscolas] = useState<MockEscola[]>([
-    { id: '1', nome: 'Instituto Técnico de Telecomunicação e Tecnologia de Informação (ITTTIC)', director: 'Custódio Martins', tipo: 'Pública Média', alunos: 850, status: 'Ativa' },
-    { id: '2', nome: 'Escola Comparticipada Dom Bosco', director: 'Ir. Fernando Diogo', tipo: 'Comparticipada', alunos: 2150, status: 'Ativa' },
-    { id: '3', nome: 'Escola Primária Nº 5001 — Ndala Muleba', director: 'Dra. Maria Bento', tipo: 'Pública Primária', alunos: 940, status: 'Ativa' },
-    { id: '4', nome: 'Complexo Escolar Nº 5012 — Kicolo', director: 'Prof. António Mateus', tipo: 'Pública Secundária', alunos: 1800, status: 'Ativa' }
-  ]);
-
-  const [mensagens, setMensagens] = useState<MockMensagem[]>([
-    { id: 101, cidadao: 'Manuel da Silva', assunto: 'Solicitação de Atestado de Residência Online', data: '22/07/2026', bairro: 'Sede', status: 'Pendente' },
-    { id: 102, cidadao: 'Ana Paula Santos', assunto: 'Iluminação Pública na Rua do Mercado', data: '21/07/2026', bairro: 'Kicolo', status: 'Respondida' },
-    { id: 103, cidadao: 'José Kiala', assunto: 'Dúvida sobre Vagas no Curso do ITTTIC', data: '20/07/2026', bairro: 'Mulenvos', status: 'Pendente' }
-  ]);
-
   const [crudFeedback, setCrudFeedback] = useState('');
 
-  // Manipulador de Login com Validação de Utilizadores e Nível Definido na Conta (Suporte à API PHP / MySQL)
+  // Manipulador de Login exclusivo via API PHP (/api/v1/auth/login.php)
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!loginEmail.trim() || !loginSenha.trim()) {
@@ -565,91 +568,58 @@ export const AdminPage: React.FC = () => {
       return;
     }
 
-    // 1. Validar prioritariamente contra a base de dados em nuvem (Cloud Firestore) para permitir login em qualquer dispositivo
     try {
-      const fsAuth = await apiLoginAdmin(loginEmail, loginSenha);
-      if (fsAuth && (fsAuth.token || fsAuth.user)) {
-        const u = fsAuth.user || fsAuth;
-        const isAdjunto = loginEmail.toLowerCase().includes('adjunto');
-        const userNivel = (u.nivel_acesso as any) || (u.nivel as any) || (isAdjunto ? 'admin_auxiliar' : 'admin_geral');
+      const authRes = await apiLoginAdmin(loginEmail.trim(), loginSenha);
+      if (authRes && (authRes.token || authRes.user)) {
+        const u = authRes.user || authRes;
+        const normalizedLoginNivel = normalizeNivelAcesso(u.perfil_codigo ?? u.perfil ?? u.nivel_acesso ?? u.nivel);
+        if (normalizedLoginNivel === 'desconhecido') {
+          setLoginError('Perfil administrativo não reconhecido. Contacte o Administrador Técnico.');
+          return;
+        }
+        const userNivel = normalizedLoginNivel as NivelAcesso;
         const userAmbitoTipo = u.ambitoTipo || (userNivel === 'admin_geral' || userNivel === 'admin_auxiliar' ? 'municipio' : (u.direcaoId ? 'direcao' : 'municipio'));
-        
         const readableAmbito = (u.ambito && !['municipio', 'direcao', 'instituicao'].includes(String(u.ambito)))
           ? u.ambito
           : getAmbitoLabel(userAmbitoTipo, u.direcaoId, u.instituicoesIds);
 
         const sessionObj: AdminUserSession = {
-          id: (u.id || '1').toString(),
-          nome: u.nome || (isAdjunto ? 'Bruno João' : 'Francisco João'),
-          cargo: u.cargo || (isAdjunto ? 'Administrador Técnico' : 'Administrador Municipal'),
-          email: u.email || loginEmail,
+          id: String(u.id || ''),
+          nome: u.nome || '',
+          cargo: u.cargo || '',
+          email: u.email || loginEmail.trim(),
+          telefone: u.telefone || undefined,
+          foto: u.foto || u.fotoUrl || u.foto_url || undefined,
+          fotoDocId: u.fotoDocId ?? u.foto_doc_id ?? null,
           nivel: userNivel,
           ambitoTipo: userAmbitoTipo,
-          direcaoId: u.direcaoId,
-          direcaoNome: u.direcaoNome,
-          areaSetorial: u.areaSetorial,
+          direcaoId: u.direcaoId ?? (u.direcao_id !== null && u.direcao_id !== undefined && u.direcao_id !== '' ? String(u.direcao_id) : undefined),
+          direcaoNome: u.direcaoNome ?? u.direcao_nome,
+          areaSetorial: u.areaSetorial ?? u.direcaoNome ?? u.direcao_nome,
           instituicoesIds: u.instituicoesIds,
           instituicaoDesignada: u.instituicaoDesignada,
           ambito: readableAmbito,
-          permissoes: u.permissoes || (userNivel === 'admin_auxiliar' ? ['visualizar', 'criar', 'editar', 'eliminar', 'aprovar', 'administrar'] : ['visualizar']),
-          badge: getRoleBadgeText(userNivel, u.direcaoId, u.instituicoesIds, u.instituicaoDesignada, u.cargo)
+          permissoes: u.permissoes || ['visualizar'],
+          badge: getRoleBadgeText(userNivel, u.direcaoId, u.instituicoesIds, u.instituicaoDesignada, u.cargo),
+          mustChangePassword: Boolean(u.mustChangePassword)
         };
 
         setLoginError('');
+        setForcePwdAtual(loginSenha);
+        setForcePwdNova('');
+        setForcePwdConfirm('');
+        setForcePwdError('');
         setUserSession(sessionObj);
-        try {
-          localStorage.setItem('cacuaco_active_user_session', JSON.stringify(sessionObj));
-        } catch {}
-
-        if (fsAuth.token) {
-          guardarSessao(sessionObj, fsAuth.token, 'dashboard');
-          localStorage.setItem('cacuaco_admin_token', fsAuth.token);
-        }
-
+        guardarSessao(sessionObj, authRes.token || '', 'dashboard');
         setIsAuthenticated(true);
         setActiveMainTab('dashboard');
+        setGestorDirecaoTab('instituicoes');
         return;
       }
-    } catch (err: any) {
-      if (USE_PHP_BACKEND || isPhpEnvironmentActive() || isPhpModuleActive('auth')) {
-        setLoginError(err?.message || 'Não foi possível autenticar no servidor PHP.');
-        return;
-      }
-      // Continua para fallback local apenas quando não está em modo PHP
-    }
-
-    // Em modo PHP/MySQL, nunca permitir login por fallback local no navegador
-    if (USE_PHP_BACKEND || isPhpEnvironmentActive() || isPhpModuleActive('auth')) {
       setLoginError('Credenciais inválidas ou conta inativa.');
-      return;
+    } catch (err: any) {
+      setLoginError(err?.message || 'Não foi possível autenticar no servidor PHP.');
     }
-
-    // 2. Fallback de autenticação local/offline (apenas modo legado/sandbox)
-    const authResult = authenticateUser(loginEmail, loginSenha);
-    if (authResult.success && authResult.user) {
-      const user = authResult.user;
-      setLoginError('');
-      setUserSession({
-        id: user.id.toString(),
-        nome: user.nome,
-        cargo: user.cargo,
-        email: user.email,
-        nivel: user.nivel,
-        ambitoTipo: user.ambitoTipo,
-        direcaoId: user.direcaoId,
-        instituicoesIds: user.instituicoesIds,
-        areaSetorial: user.areaSetorial,
-        instituicaoDesignada: user.instituicaoDesignada,
-        ambito: user.ambito || getAmbitoLabel(user.ambitoTipo, user.direcaoId, user.instituicoesIds),
-        permissoes: user.permissoes || ['visualizar'],
-        badge: getRoleBadgeText(user.nivel, user.direcaoId, user.instituicoesIds, user.instituicaoDesignada, user.cargo)
-      });
-      setIsAuthenticated(true);
-      setActiveMainTab('dashboard');
-      return;
-    }
-
-    setLoginError(authResult.error || 'Credenciais inválidas. Verifique os seus dados.');
   };
 
   // Manipulador de Logout (revoga sessão no backend PHP quando ativo)
@@ -666,15 +636,29 @@ export const AdminPage: React.FC = () => {
     setLoginSenha('');
     setLoginError('');
     setActiveMainTab('dashboard');
+    setGestorDirecaoTab('instituicoes');
   };
 
   // Navegador centralizado para sub-abas e módulos
   const handleNavigate = (tab: MainMenuType | string, subTab?: string) => {
+    if (tab === 'comunicacao' && subTab === 'urgencias') {
+      setActiveMainTab('configuracoes');
+      setConfiguracoesSubTab('urgencias');
+      return;
+    }
     setActiveMainTab(tab as MainMenuType);
     if (tab === 'comunicacao' && subTab) setComunicacaoSubTab(subTab as any);
-    if (tab === 'servicos' && subTab) setServicosSubTab(subTab as any);
+    if (tab === 'servicos' && subTab) {
+      if (subTab === 'mensagens') {
+        const isPlataforma = userSession.nivel === 'admin_plataforma' || (userSession.nivel as string) === 'gestor_conteudo';
+        setServicosSubTab(isPlataforma ? 'comunicados_direcao' : 'protocolos_direcao');
+      } else {
+        setServicosSubTab(subTab as any);
+      }
+    }
     if (tab === 'estrutura' && subTab) setEstruturaSubTab(subTab as any);
     if (tab === 'utilizadores' && subTab) setUtilizadoresSubTab(subTab as any);
+    if (tab === 'configuracoes' && subTab) setConfiguracoesSubTab(subTab as any);
   };
 
   // 1. Título e subtítulo contextualizados para a Visão Geral
@@ -723,23 +707,37 @@ export const AdminPage: React.FC = () => {
     };
   };
 
-  // 2. Indicadores da Atividade Baseados estritamente em Nível e Âmbito
+  // 2. Indicadores da Atividade Baseados estritamente em Nível e Âmbito (sem números fictícios)
   const getDashboardKPIs = (): MunicipalDashboardKPI[] => {
+    const allInsts = getStoredInstituicoes();
+    const allSchools = getStoredSchools();
+    const allProtocols = getStoredProtocols();
+    const allUsers = getStoredUsers();
+    const allEvents = getStoredEvents();
+    const allGallery = getStoredDirectGallery();
+    const allFaqs = getStoredFaqs();
+
     // 1. Coordenador de Instituição (Nível 4 - Coordenador Escolar / da Unidade)
     if (userSession.nivel === 'coordenador_instituicao' || (userSession.nivel as string) === 'gestor_instituicao') {
+      const targetId = userSession.instituicoesIds?.[0];
+      const minhaInst = allInsts.find(i => i.id === targetId);
+      const minhaEscola = allSchools.find(e => e.id === targetId);
+      const alunosQtd = minhaEscola?.estatisticas?.alunos_qtd ?? minhaInst?.estatisticas?.utentes_alunos_qtd ?? 0;
+      const funcQtd = minhaEscola?.estatisticas?.funcionarios_qtd ?? minhaInst?.estatisticas?.funcionarios_qtd ?? 0;
+      const salasQtd = minhaEscola?.estatisticas?.salas_qtd ?? minhaInst?.estatisticas?.salas_ou_leitos_qtd ?? 0;
       return [
         {
           id: 'alunos_inst_kpi',
           label: 'Alunos Matriculados',
-          valor: '850',
-          subtexto: userSession.instituicaoDesignada || 'Capacidade ativa (ITTTIC)',
+          valor: String(alunosQtd),
+          subtexto: userSession.instituicaoDesignada || minhaInst?.nome || 'Unidade designada',
           moduloAlvo: 'estrutura',
           subTabAlvo: 'escolas',
         },
         {
           id: 'docentes_inst_kpi',
           label: 'Corpo Técnico & Docente',
-          valor: '38',
+          valor: String(funcQtd),
           subtexto: 'Professores e funcionários',
           moduloAlvo: 'utilizadores',
           subTabAlvo: 'utilizadores_contas',
@@ -747,7 +745,7 @@ export const AdminPage: React.FC = () => {
         {
           id: 'salas_inst_kpi',
           label: 'Salas & Laboratórios',
-          valor: '16',
+          valor: String(salasQtd),
           subtexto: 'Salas ativas e oficinas',
           moduloAlvo: 'estrutura',
           subTabAlvo: 'escolas',
@@ -755,8 +753,8 @@ export const AdminPage: React.FC = () => {
         {
           id: 'situacao_inst_kpi',
           label: 'Situação da Instituição',
-          valor: 'Regularizada',
-          subtexto: 'Direção Municipal da Educação',
+          valor: minhaInst?.approval_status || (minhaInst ? 'Regularizada' : 'Sem Registo'),
+          subtexto: userSession.areaSetorial || 'Administração Municipal',
           moduloAlvo: 'estrutura',
           subTabAlvo: 'escolas',
         },
@@ -765,12 +763,17 @@ export const AdminPage: React.FC = () => {
 
     // 1b. Gestor Institucional (Genérico)
     if (userSession.nivel === 'gestor_institucional' && userSession.ambitoTipo !== 'direcao') {
-      const countInst = userSession.instituicoesIds?.length || 1;
+      const assignedIds = new Set(userSession.instituicoesIds || []);
+      const assignedInsts = allInsts.filter(i => assignedIds.has(i.id));
+      const countInst = assignedInsts.length;
+      const totalUtentes = assignedInsts.reduce((acc, i) => acc + (i.estatisticas?.utentes_alunos_qtd || 0), 0);
+      const totalFunc = assignedInsts.reduce((acc, i) => acc + (i.estatisticas?.funcionarios_qtd || 0), 0);
+      const totalSalas = assignedInsts.reduce((acc, i) => acc + (i.estatisticas?.salas_ou_leitos_qtd || 0), 0);
       return [
         {
           id: 'dados_inst',
           label: 'Instituições Atribuídas',
-          valor: `${countInst} Unidade${countInst > 1 ? 's' : ''}`,
+          valor: `${countInst} Unidade${countInst !== 1 ? 's' : ''}`,
           subtexto: userSession.ambito || 'Instituições designadas',
           moduloAlvo: 'estrutura',
           subTabAlvo: 'escolas',
@@ -778,20 +781,20 @@ export const AdminPage: React.FC = () => {
         {
           id: 'alunos_inst',
           label: 'Alunos / Utentes',
-          valor: '1.420',
+          valor: String(totalUtentes),
           subtexto: 'Capacidade e utentes ativos',
         },
         {
           id: 'docentes_inst',
           label: 'Corpo Técnico & Salas',
-          valor: '42 / 18',
-          subtexto: '42 Funcionários • 18 Salas',
+          valor: `${totalFunc} / ${totalSalas}`,
+          subtexto: `${totalFunc} Funcionários • ${totalSalas} Salas`,
         },
         {
           id: 'pendencias_inst',
           label: 'Acompanhamento da Unidade',
-          valor: 'Regular',
-          subtexto: 'Situação operacional ativa',
+          valor: countInst > 0 ? 'Ativo' : 'Sem Unidades',
+          subtexto: 'Situação operacional',
           moduloAlvo: 'estrutura',
           subTabAlvo: 'escolas',
         },
@@ -800,36 +803,41 @@ export const AdminPage: React.FC = () => {
 
     // 2. Gestor de Direção
     if (userSession.nivel === 'gestor_direcao') {
+      const dirProts = allProtocols.filter(p => matchesProtocolToDirecao(p, userSession.direcaoId || ''));
+      const dirPendencias = dirProts.filter(p => p.status !== 'Concluído' && p.status !== 'Arquivado').length;
+
       if (userSession.direcaoId === 'fiscalizacao') {
+        const fiscData = getStoredFiscalizacao();
+        const fiscEnts = getStoredDirecaoEntidades('fiscalizacao');
         return [
           {
             id: 'fiscal_autos',
-            label: 'Autos de Fiscalização',
-            valor: 42,
-            subtexto: 'Notificações e autos do mês',
+            label: 'Autos e Entidades',
+            valor: fiscEnts.length,
+            subtexto: 'Registos sob alçada da fiscalização',
             moduloAlvo: 'estrutura',
             subTabAlvo: 'direcoes',
           },
           {
             id: 'fiscal_inspecoes',
-            label: 'Inspeções Realizadas',
-            valor: 128,
-            subtexto: 'Comércio e posturas no município',
+            label: 'Ações de Fiscalização',
+            valor: fiscData.acoes?.length || 0,
+            subtexto: 'Ações registadas no município',
             moduloAlvo: 'estrutura',
             subTabAlvo: 'direcoes',
           },
           {
             id: 'fiscal_noticias',
-            label: 'Comunicados Oficiais',
-            valor: 4,
+            label: 'Avisos Oficiais',
+            valor: fiscData.avisos?.length || 0,
             subtexto: 'Avisos e orientações aos munícipes',
             moduloAlvo: 'comunicacao',
             subTabAlvo: 'noticias',
           },
           {
             id: 'fiscal_pendencias',
-            label: 'Vistorias Pendentes',
-            valor: 6,
+            label: 'Processos Pendentes',
+            valor: dirPendencias,
             subtexto: 'Processos a aguardar despacho',
             moduloAlvo: 'estrutura',
             subTabAlvo: 'direcoes',
@@ -838,36 +846,38 @@ export const AdminPage: React.FC = () => {
       }
 
       if (userSession.direcaoId === 'agricultura') {
+        const agriData = getStoredAgricultura();
+        const agriEnts = getStoredDirecaoEntidades('agricultura');
         return [
           {
             id: 'agri_coop',
             label: 'Cooperativas e Associações',
-            valor: 34,
+            valor: agriEnts.length,
             subtexto: 'Cadastradas no município',
             moduloAlvo: 'estrutura',
             subTabAlvo: 'direcoes',
           },
           {
-            id: 'agri_produtores',
-            label: 'Produtores Rurais',
-            valor: '1.420',
-            subtexto: 'Agricultores e pescadores assistidos',
+            id: 'agri_programas',
+            label: 'Programas Setoriais',
+            valor: agriData.programas?.length || 0,
+            subtexto: 'Iniciativas de fomento ativo',
             moduloAlvo: 'estrutura',
             subTabAlvo: 'direcoes',
           },
           {
-            id: 'agri_feiras',
-            label: 'Feiras da Produção',
-            valor: 12,
-            subtexto: 'Edições municipais realizadas',
+            id: 'agri_apoios',
+            label: 'Apoios e Feiras',
+            valor: agriData.apoios?.length || 0,
+            subtexto: 'Registos publicados',
             moduloAlvo: 'estrutura',
             subTabAlvo: 'direcoes',
           },
           {
             id: 'agri_pendencias',
-            label: 'Projetos de Fomento',
-            valor: 5,
-            subtexto: 'Apoios técnicos em curso',
+            label: 'Processos em Análise',
+            valor: dirPendencias,
+            subtexto: 'Requerimentos setoriais',
             moduloAlvo: 'estrutura',
             subTabAlvo: 'direcoes',
           },
@@ -875,11 +885,13 @@ export const AdminPage: React.FC = () => {
       }
 
       if (userSession.direcaoId === 'social') {
+        const socData = getStoredAcaoSocial();
+        const socEnts = getStoredDirecaoEntidades('social');
         return [
           {
-            id: 'social_familias',
-            label: 'Famílias Acompanhadas',
-            valor: 890,
+            id: 'social_programas',
+            label: 'Programas Sociais',
+            valor: socData.programas?.length || 0,
             subtexto: 'Programas de ação social',
             moduloAlvo: 'estrutura',
             subTabAlvo: 'direcoes',
@@ -887,23 +899,23 @@ export const AdminPage: React.FC = () => {
           {
             id: 'social_centros',
             label: 'Centros e Espaços',
-            valor: 8,
+            valor: socEnts.length,
             subtexto: 'Espaços culturais e desportivos',
             moduloAlvo: 'estrutura',
             subTabAlvo: 'direcoes',
           },
           {
             id: 'social_eventos',
-            label: 'Eventos Realizados',
-            valor: 18,
+            label: 'Atividades Registadas',
+            valor: socData.atividades?.length || 0,
             subtexto: 'Cultura, juventude e desporto',
             moduloAlvo: 'comunicacao',
             subTabAlvo: 'eventos',
           },
           {
             id: 'social_pendencias',
-            label: 'Apoios Solicitados',
-            valor: 7,
+            label: 'Processos Pendentes',
+            valor: dirPendencias,
             subtexto: 'Processos em análise',
             moduloAlvo: 'estrutura',
             subTabAlvo: 'direcoes',
@@ -913,35 +925,41 @@ export const AdminPage: React.FC = () => {
 
       // Outras Direções (Educação, Saúde, Transportes, etc.)
       const isEdu = userSession.direcaoId === 'educacao';
+      const dirInstCount = isEdu
+        ? allSchools.length
+        : getStoredDirecaoEntidades(userSession.direcaoId || '').length;
+      const dirNewsCount = getStoredNews(true).filter(
+        n => n.origemDirecaoId === userSession.direcaoId || n.submetidoPorDirecao === userSession.direcaoNome
+      ).length;
       return [
         {
           id: 'dir_inst',
           label: isEdu ? 'Instituições Escolares' : 'Unidades & Serviços',
-          valor: isEdu ? 24 : 14,
-          subtexto: `Rede sob alçada da Direção`,
+          valor: dirInstCount,
+          subtexto: 'Rede sob alçada da Direção',
           moduloAlvo: 'estrutura',
           subTabAlvo: isEdu ? 'escolas' : 'direcoes',
         },
         {
           id: 'dir_noticias',
           label: 'Notícias & Avisos',
-          valor: 6,
+          valor: dirNewsCount,
           subtexto: 'Publicações da Direção',
           moduloAlvo: 'comunicacao',
           subTabAlvo: 'noticias',
         },
         {
-          id: 'dir_servicos',
-          label: 'Serviços Oficiais',
-          valor: 8,
-          subtexto: 'Procedimentos e guias ativos',
+          id: 'dir_protocolos',
+          label: 'Protocolos do Setor',
+          valor: dirProts.length,
+          subtexto: 'Requerimentos registados',
           moduloAlvo: 'servicos',
-          subTabAlvo: 'servicos_guias',
+          subTabAlvo: 'mensagens',
         },
         {
           id: 'dir_pendencias',
           label: 'Pendências do Setor',
-          valor: 2,
+          valor: dirPendencias,
           subtexto: 'Processos pendentes de revisão',
           moduloAlvo: 'estrutura',
           subTabAlvo: 'direcoes',
@@ -951,43 +969,47 @@ export const AdminPage: React.FC = () => {
 
     // 3. Operador Institucional (Nível 5)
     if ((userSession.nivel as string) === 'operador_institucional' || (userSession.nivel as string) === 'operador') {
+      const myEmail = (userSession.email || '').toLowerCase().trim();
+      const myInsts = allInsts.filter(i => (i.submetido_por || '').toLowerCase().trim() === myEmail);
+      const myPending = myInsts.filter(i => i.approval_status === 'Pendente' || i.approval_status === 'Em_Revisao').length;
+      const myApproved = myInsts.filter(i => i.approval_status === 'Publicado').length;
+      const myNews = getStoredNews(true).filter(n => (n.submetidoPor || '').toLowerCase().trim() === myEmail).length;
       return [
         {
           id: 'op_registos',
           label: 'Registos Submetidos',
-          valor: 18,
+          valor: myInsts.length,
           subtexto: 'Fichas e dados introduzidos',
           moduloAlvo: 'estrutura',
           subTabAlvo: 'escolas',
         },
         {
           id: 'op_rascunhos',
-          label: 'Documentos & Atas',
-          valor: 4,
-          subtexto: 'Em preparação para envio',
+          label: 'Notícias & Conteúdos',
+          valor: myNews,
+          subtexto: 'Submissões editoriais',
           moduloAlvo: 'comunicacao',
           subTabAlvo: 'noticias',
         },
         {
           id: 'op_aguardando',
           label: 'Aguardando Validação',
-          valor: 3,
+          valor: myPending,
           subtexto: 'Enviados para aprovação',
           moduloAlvo: 'estrutura',
           subTabAlvo: 'direcoes',
         },
         {
           id: 'op_aprovados',
-          label: 'Aprovados Recentemente',
-          valor: 11,
+          label: 'Aprovados',
+          valor: myApproved,
           subtexto: 'Validados pelo Diretor',
         },
       ];
     }
 
-    // 4. Atendimento ao Munícipe (Nível 6)
-    if (userSession.nivel === 'atendimento_municipe' || userSession.nivel === 'atendente') {
-      const allProtocols = getStoredProtocols();
+    // 4. Secretaria-Geral / Atendimento ao Munícipe
+    if (userSession.nivel === 'secretaria_geral' || userSession.nivel === 'atendimento_municipe' || userSession.nivel === 'atendente') {
       const pendentesCount = allProtocols.filter(p => p.status === 'Recebido' || p.status === 'Em análise' || p.status === 'Encaminhado').length;
       const concluidosCount = allProtocols.filter(p => p.status === 'Concluído').length;
       return [
@@ -1040,7 +1062,7 @@ export const AdminPage: React.FC = () => {
         {
           id: 'eventos_conteudo',
           label: 'Eventos na Agenda',
-          valor: 6,
+          valor: allEvents.length,
           subtexto: 'Eventos municipais ativos',
           moduloAlvo: 'comunicacao',
           subTabAlvo: 'eventos',
@@ -1048,7 +1070,7 @@ export const AdminPage: React.FC = () => {
         {
           id: 'galeria_conteudo',
           label: 'Álbuns Fotográficos',
-          valor: 12,
+          valor: allGallery.length,
           subtexto: 'Galeria oficial do município',
           moduloAlvo: 'comunicacao',
           subTabAlvo: 'galeria',
@@ -1056,7 +1078,7 @@ export const AdminPage: React.FC = () => {
         {
           id: 'faq_conteudo',
           label: 'Perguntas no FAQ',
-          valor: 15,
+          valor: allFaqs.length,
           subtexto: 'Esclarecimentos aos munícipes',
           moduloAlvo: 'comunicacao',
           subTabAlvo: 'faq',
@@ -1064,12 +1086,16 @@ export const AdminPage: React.FC = () => {
       ];
     }
 
-    // 5. Administrador Geral (Resumo Municipal Executivo)
+    // 6. Administrador Geral (Resumo Municipal Executivo real)
+    const pendingApprovals = allInsts.filter(i => i.approval_status === 'Pendente' || i.approval_status === 'Em_Revisao').length
+      + allProtocols.filter(p => p.status === 'Recebido' || p.status === 'Em análise').length;
+    const activeUsersCount = allUsers.filter(u => u.status === 'Ativa').length;
+
     return [
       {
         id: 'dir_municipais_kpi',
         label: 'Direções Municipais',
-        valor: '10',
+        valor: String(LISTA_DIRECOES_MUNICIPAIS.length),
         subtexto: 'Estrutura setorial ativa',
         moduloAlvo: 'estrutura',
         subTabAlvo: 'direcoes',
@@ -1077,43 +1103,28 @@ export const AdminPage: React.FC = () => {
       {
         id: 'inst_registadas_kpi',
         label: 'Instituições Registadas',
-        valor: '38',
-        subtexto: 'Escolas, saúde e mercados',
+        valor: String(allInsts.length),
+        subtexto: 'Escolas, saúde e unidades públicas',
         moduloAlvo: 'estrutura',
         subTabAlvo: 'escolas',
       },
       {
         id: 'users_ativos_kpi',
         label: 'Utilizadores Ativos',
-        valor: '11',
-        subtexto: 'Gestores, operadores e fiscais',
+        valor: String(activeUsersCount),
+        subtexto: 'Contas configuradas no sistema',
         moduloAlvo: 'utilizadores',
         subTabAlvo: 'utilizadores_contas',
       },
       {
         id: 'pendencias_adm_kpi',
         label: 'Pendências Administrativas',
-        valor: '2',
-        subtexto: 'Validações e autorizações',
+        valor: String(pendingApprovals),
+        subtexto: 'Validações e protocolos abertos',
         moduloAlvo: 'utilizadores',
         subTabAlvo: 'aprovacoes_workflow',
       },
     ];
-  };
-
-  // 3. Funcoes desativadas conforme diretiva de interface
-  const getMinhaAtividade = (): MinhaAtividadeItem[] => [];
-  const getProcessosPendentes = (): ProcessoPendenteItem[] => [];
-  const getAcessosRapidos = () => [];
-
-
-  const handleMarcarMensagemRespondida = (id: number) => {
-    if (!canPerformAction(userSession, 'editar')) {
-      showFeedback('Ação Bloqueada: O seu perfil não possui permissão para alterar o estado da mensagem.');
-      return;
-    }
-    setMensagens(mensagens.map(m => m.id === id ? { ...m, status: 'Respondida' } : m));
-    showFeedback('Estado da mensagem atualizado para Respondida!');
   };
 
   const showFeedback = (msg: string) => {
@@ -1215,24 +1226,127 @@ export const AdminPage: React.FC = () => {
     );
   }
 
+  // Direção resolvida para exibir sub-abas setoriais diretamente no menu lateral (desktop e mobile)
+  const gestorNavDirId = normalizeNivelAcesso(userSession.nivel) === 'gestor_direcao'
+    ? resolveDirecaoFromUser(userSession, catalogDirecoes)
+    : '';
+  const gestorHasFerramentasNav = ['transportes', 'promocao', 'fiscalizacao', 'agricultura', 'social'].includes(gestorNavDirId);
+
   // Renderizador unificado do Menu Lateral com ícone de expansão (ChevronDown) e sub-abas visíveis
   const renderNavMenuItems = (isMobile: boolean = false) => (
     <div className="space-y-1">
 
-      {/* PAINEL PRINCIPAL */}
-      <button
-        onClick={() => { setActiveMainTab('dashboard'); if (isMobile) setMobileMenuOpen(false); }}
-        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-          activeMainTab === 'dashboard'
-            ? 'bg-[#1054A3] text-white shadow-xs'
-            : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-        }`}
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <LayoutDashboard className={`w-3.5 h-3.5 shrink-0 ${activeMainTab === 'dashboard' ? 'text-white' : 'text-slate-500'}`} />
-          <span className="truncate">Painel Principal</span>
+      {/* PAINEL PRINCIPAL (com sub-abas no menu lateral quando o Gestor de Direção tem Gestão Setorial) */}
+      {gestorHasFerramentasNav ? (
+        <div className="space-y-0.5">
+          <button
+            onClick={() => {
+              setActiveMainTab('dashboard');
+              setExpandedMenus(prev => ({ ...prev, dashboard: !prev.dashboard }));
+            }}
+            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              activeMainTab === 'dashboard'
+                ? 'bg-[#1054A3] text-white shadow-xs'
+                : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <LayoutDashboard className={`w-3.5 h-3.5 shrink-0 ${activeMainTab === 'dashboard' ? 'text-white' : 'text-slate-500'}`} />
+              <span className="truncate">Painel Principal</span>
+            </div>
+            <ChevronDown className={`w-3 h-3 shrink-0 transition-transform duration-200 ${
+              expandedMenus.dashboard ? 'rotate-180' : ''
+            } ${activeMainTab === 'dashboard' ? 'text-white' : 'text-slate-400'}`} />
+          </button>
+
+          {expandedMenus.dashboard && (
+            <div className="ml-3.5 pl-2 border-l border-slate-200 space-y-0.5 my-1">
+              <button
+                onClick={() => {
+                  setActiveMainTab('dashboard');
+                  setGestorDirecaoTab('instituicoes');
+                  if (isMobile) setMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-[11px] transition-all cursor-pointer ${
+                  activeMainTab === 'dashboard' && gestorDirecaoTab === 'instituicoes'
+                    ? 'bg-blue-50 text-[#1054A3] font-bold'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
+                }`}
+              >
+                <Building2 className="w-3 h-3 shrink-0 text-[#1054A3]" />
+                <span className="truncate">Instituições & Cadastro</span>
+              </button>
+
+              {(() => {
+                const sectorMenuItemsMap: Record<string, Array<{ id: string; label: string }>> = {
+                  promocao: [{ id: 'estabelecimentos', label: 'Mercados & Estabelecimentos' }],
+                  transportes: [
+                    { id: 'pedidos', label: 'Pedidos de Transporte' },
+                    { id: 'protocolos', label: 'Protocolos de Mobilidade' },
+                    { id: 'estados', label: 'Estado dos Pedidos' },
+                    { id: 'encaminhamentos', label: 'Encaminhamentos' }
+                  ],
+                  fiscalizacao: [
+                    { id: 'info', label: 'Informações & Missão' },
+                    { id: 'acoes', label: 'Ações de Fiscalização' },
+                    { id: 'avisos', label: 'Avisos & Editais' },
+                    { id: 'contactos', label: 'Contactos Setoriais' }
+                  ],
+                  agricultura: [
+                    { id: 'info', label: 'Informações & Setor' },
+                    { id: 'programas', label: 'Programas de Apoio' },
+                    { id: 'apoios', label: 'Apoios & Insumos' },
+                    { id: 'avisos', label: 'Avisos aos Produtores' },
+                    { id: 'contactos', label: 'Contactos Setoriais' }
+                  ],
+                  social: [
+                    { id: 'info', label: 'Informações & Eixos' },
+                    { id: 'programas', label: 'Programas Sociais' },
+                    { id: 'atividades', label: 'Atividades & Desporto' },
+                    { id: 'avisos', label: 'Avisos & Inscrições' },
+                    { id: 'contactos', label: 'Contactos Setoriais' }
+                  ]
+                };
+                const sectorItems = sectorMenuItemsMap[gestorNavDirId] || [];
+                const activeSectorKey = sectorSubTab || sectorItems[0]?.id || '';
+                return sectorItems.map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setActiveMainTab('dashboard');
+                      setGestorDirecaoTab('ferramentas');
+                      setSectorSubTab(item.id);
+                      if (isMobile) setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-[11px] transition-all cursor-pointer ${
+                      activeMainTab === 'dashboard' && gestorDirecaoTab === 'ferramentas' && activeSectorKey === item.id
+                        ? 'bg-blue-50 text-[#1054A3] font-bold'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
+                    }`}
+                  >
+                    <Layers className="w-3 h-3 shrink-0 text-slate-500" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                ));
+              })()}
+            </div>
+          )}
         </div>
-      </button>
+      ) : (
+        <button
+          onClick={() => { setActiveMainTab('dashboard'); if (isMobile) setMobileMenuOpen(false); }}
+          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+            activeMainTab === 'dashboard'
+              ? 'bg-[#1054A3] text-white shadow-xs'
+              : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <LayoutDashboard className={`w-3.5 h-3.5 shrink-0 ${activeMainTab === 'dashboard' ? 'text-white' : 'text-slate-500'}`} />
+            <span className="truncate">Painel Principal</span>
+          </div>
+        </button>
+      )}
 
       {/* DIREÇÕES MUNICIPAIS (EXCLUSIVO PARA O ADMINISTRADOR - N1) */}
       {userSession.nivel === 'admin_geral' && (
@@ -1251,7 +1365,7 @@ export const AdminPage: React.FC = () => {
           <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-bold ${
             activeMainTab === 'direcoes_admin' ? 'bg-white/20 text-white' : 'bg-blue-100 text-[#1054A3]'
           }`}>
-            10
+            {direcoesCount}
           </span>
         </button>
       )}
@@ -1278,7 +1392,7 @@ export const AdminPage: React.FC = () => {
               <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-bold ${
                 activeMainTab === 'comunicacao' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
               }`}>
-                {noticias.length}
+                {noticiasCount}
               </span>
               <ChevronDown className={`w-3 h-3 shrink-0 transition-transform duration-200 ${
                 expandedMenus.comunicacao ? 'rotate-180' : ''
@@ -1290,46 +1404,82 @@ export const AdminPage: React.FC = () => {
           {expandedMenus.comunicacao && (
             <div className="ml-3.5 pl-2 border-l border-slate-200 space-y-0.5 my-1">
               {hasPermission('noticias') && (
-                <button
-                  onClick={() => {
-                    setActiveMainTab('comunicacao');
-                    setComunicacaoSubTab('noticias');
-                    if (isMobile) setMobileMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between px-2 py-1.5 rounded-md text-[11px] transition-all cursor-pointer ${
-                    activeMainTab === 'comunicacao' && comunicacaoSubTab === 'noticias'
-                      ? 'bg-blue-50 text-[#1054A3] font-bold'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <Newspaper className="w-3 h-3 shrink-0 text-[#1054A3]" />
-                    <span className="truncate">Notícias & Comunicados</span>
-                  </div>
-                  <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-bold ${
-                    activeMainTab === 'comunicacao' && comunicacaoSubTab === 'noticias' ? 'bg-blue-200/60 text-[#1054A3]' : 'bg-slate-100 text-slate-600'
-                  }`}>
-                    {noticiasCount}
-                  </span>
-                </button>
+                <>
+                  <button
+                    onClick={() => {
+                      setActiveMainTab('comunicacao');
+                      setComunicacaoSubTab('noticias');
+                      if (isMobile) setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-2 py-1.5 rounded-md text-[11px] transition-all cursor-pointer ${
+                      activeMainTab === 'comunicacao' && comunicacaoSubTab === 'noticias'
+                        ? 'bg-blue-50 text-[#1054A3] font-bold'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Newspaper className="w-3 h-3 shrink-0 text-[#1054A3]" />
+                      <span className="truncate">Notícias & Comunicados</span>
+                    </div>
+                    <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-bold ${
+                      activeMainTab === 'comunicacao' && comunicacaoSubTab === 'noticias' ? 'bg-blue-200/60 text-[#1054A3]' : 'bg-slate-100 text-slate-600'
+                    }`}>
+                      {noticiasCount}
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setActiveMainTab('comunicacao');
+                      setComunicacaoSubTab('propostas_noticias');
+                      if (isMobile) setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-[11px] transition-all cursor-pointer ${
+                      activeMainTab === 'comunicacao' && comunicacaoSubTab === 'propostas_noticias'
+                        ? 'bg-blue-50 text-[#1054A3] font-bold'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
+                    }`}
+                  >
+                    <Inbox className="w-3 h-3 shrink-0 text-amber-600" />
+                    <span className="truncate">Propostas de Notícias</span>
+                  </button>
+                </>
               )}
 
               {hasPermission('eventos') && (
-                <button
-                  onClick={() => {
-                    setActiveMainTab('comunicacao');
-                    setComunicacaoSubTab('eventos');
-                    if (isMobile) setMobileMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-[11px] transition-all cursor-pointer ${
-                    activeMainTab === 'comunicacao' && comunicacaoSubTab === 'eventos'
-                      ? 'bg-blue-50 text-[#1054A3] font-bold'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
-                  }`}
-                >
-                  <Calendar className="w-3 h-3 shrink-0 text-slate-500" />
-                  <span className="truncate">Agenda de Eventos</span>
-                </button>
+                <>
+                  <button
+                    onClick={() => {
+                      setActiveMainTab('comunicacao');
+                      setComunicacaoSubTab('eventos');
+                      if (isMobile) setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-[11px] transition-all cursor-pointer ${
+                      activeMainTab === 'comunicacao' && comunicacaoSubTab === 'eventos'
+                        ? 'bg-blue-50 text-[#1054A3] font-bold'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
+                    }`}
+                  >
+                    <Calendar className="w-3 h-3 shrink-0 text-slate-500" />
+                    <span className="truncate">Agenda de Eventos</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setActiveMainTab('comunicacao');
+                      setComunicacaoSubTab('propostas_eventos');
+                      if (isMobile) setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-[11px] transition-all cursor-pointer ${
+                      activeMainTab === 'comunicacao' && comunicacaoSubTab === 'propostas_eventos'
+                        ? 'bg-blue-50 text-[#1054A3] font-bold'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
+                    }`}
+                  >
+                    <Send className="w-3 h-3 shrink-0 text-amber-600" />
+                    <span className="truncate">Propostas de Eventos</span>
+                  </button>
+                </>
               )}
 
               {hasPermission('galeria') && (
@@ -1391,43 +1541,115 @@ export const AdminPage: React.FC = () => {
       )}
 
       {/* DOCUMENTOS & PROTOCOLOS / ENVIO DIRETO (N1, N2, N3, N4, N6, N7 - SEM N8) */}
-      {userSession.nivel !== 'visualizador' && (
-        <div className="space-y-0.5">
-          <button
-            onClick={() => {
-              setActiveMainTab('servicos');
-              setServicosSubTab('comunicados_direcao');
-              if (isMobile) setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-              activeMainTab === 'servicos'
-                ? 'bg-[#1054A3] text-white shadow-xs font-bold'
-                : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-            }`}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <FileText className={`w-3.5 h-3.5 shrink-0 ${activeMainTab === 'servicos' ? 'text-white' : 'text-[#1054A3]'}`} />
-              <span className="truncate">
-                {(userSession.nivel === 'atendimento_municipe' || userSession.nivel === 'atendente' || userSession.nivel === 'secretaria_geral')
-                  ? 'Documentos & Atendimento'
-                  : (userSession.nivel === 'admin_plataforma' || (userSession.nivel as string) === 'gestor_conteudo')
-                  ? 'Envio Direto'
-                  : 'Documentos & Protocolos'}
-              </span>
-            </div>
-            {comunicadosCount > 0 && (
-              <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-bold ${
-                activeMainTab === 'servicos' ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-900'
-              }`}>
-                {comunicadosCount}
-              </span>
-            )}
-          </button>
-        </div>
-      )}
+      {userSession.nivel !== 'visualizador' && (() => {
+        const isPlataforma = userSession.nivel === 'admin_plataforma' || (userSession.nivel as string) === 'gestor_conteudo';
+        const isBalcao = userSession.nivel === 'atendimento_municipe' || userSession.nivel === 'atendente' || userSession.nivel === 'secretaria_geral';
 
-      {/* ÓRGÃOS MUNICIPAIS / MINHA INSTITUIÇÃO (N2, N3, N4, N8 - SEM N1, N6, N7) */}
-      {(['admin_auxiliar', 'gestor_institucional', 'gestor_direcao', 'coordenador_instituicao', 'visualizador'].includes(userSession.nivel as string)) && hasAnyPermissionInGroup(['escolas', 'hospitais', 'direcoes', 'transportes', 'promocao', 'social', 'cultura', 'energia', 'infraestruturas', 'obras', 'agricultura', 'fiscalizacao', 'ambiente']) && (
+        if (isPlataforma) {
+          return (
+            <div className="space-y-0.5">
+              <button
+                onClick={() => {
+                  setActiveMainTab('servicos');
+                  setServicosSubTab('comunicados_direcao');
+                  if (isMobile) setMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  activeMainTab === 'servicos'
+                    ? 'bg-[#1054A3] text-white shadow-xs font-bold'
+                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileText className={`w-3.5 h-3.5 shrink-0 ${activeMainTab === 'servicos' ? 'text-white' : 'text-[#1054A3]'}`} />
+                  <span className="truncate">Envio Direto</span>
+                </div>
+                {comunicadosCount > 0 && (
+                  <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-bold ${
+                    activeMainTab === 'servicos' ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-900'
+                  }`}>
+                    {comunicadosCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          );
+        }
+
+        const servicosChildren = isBalcao
+          ? [
+              { id: 'atendimento_todos' as const, label: 'Todos os Registos', Icon: Inbox },
+              { id: 'atendimento_sms' as const, label: 'SMS das Direcções', Icon: Smartphone },
+              { id: 'atendimento_orgao' as const, label: 'Órgãos & Direções', Icon: Building2 },
+              { id: 'atendimento_contactos' as const, label: 'Contactos de Munícipes', Icon: Phone },
+              { id: 'atendimento_conselhos' as const, label: 'Conselhos & Sugestões', Icon: MessageSquare }
+            ]
+          : [
+              { id: 'protocolos_direcao' as const, label: 'Protocolos de Munícipes', Icon: ClipboardList },
+              { id: 'comunicados_direcao' as const, label: 'Envio Direto (Interno)', Icon: Mail }
+            ];
+
+        return (
+          <div className="space-y-0.5">
+            <button
+              onClick={() => {
+                setActiveMainTab('servicos');
+                setExpandedMenus(prev => ({ ...prev, servicos: !prev.servicos }));
+              }}
+              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                activeMainTab === 'servicos'
+                  ? 'bg-[#1054A3] text-white shadow-xs font-bold'
+                  : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText className={`w-3.5 h-3.5 shrink-0 ${activeMainTab === 'servicos' ? 'text-white' : 'text-[#1054A3]'}`} />
+                <span className="truncate">
+                  {isBalcao ? 'Documentos & Atendimento' : 'Documentos & Protocolos'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0 ml-1">
+                {comunicadosCount > 0 && (
+                  <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-bold ${
+                    activeMainTab === 'servicos' ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-900'
+                  }`}>
+                    {comunicadosCount}
+                  </span>
+                )}
+                <ChevronDown className={`w-3 h-3 shrink-0 transition-transform duration-200 ${
+                  expandedMenus.servicos ? 'rotate-180' : ''
+                } ${activeMainTab === 'servicos' ? 'text-white' : 'text-slate-400'}`} />
+              </div>
+            </button>
+
+            {expandedMenus.servicos && (
+              <div className="ml-3.5 pl-2 border-l border-slate-200 space-y-0.5 my-1">
+                {servicosChildren.map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    onClick={() => {
+                      setActiveMainTab('servicos');
+                      setServicosSubTab(id);
+                      if (isMobile) setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-[11px] transition-all cursor-pointer ${
+                      activeMainTab === 'servicos' && servicosSubTab === id
+                        ? 'bg-blue-50 text-[#1054A3] font-bold'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
+                    }`}
+                  >
+                    <Icon className="w-3 h-3 shrink-0 text-slate-500" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* MINHA INSTITUIÇÃO (APENAS COORDENADOR / VISUALIZADOR — ADMIN TÉCNICO USA UTILIZADORES E GESTOR DE DIREÇÃO USA PAINEL PRINCIPAL) */}
+      {(['coordenador_instituicao', 'visualizador'].includes(userSession.nivel as string)) && hasAnyPermissionInGroup(['escolas', 'hospitais', 'direcoes', 'transportes', 'promocao', 'social', 'cultura', 'energia', 'infraestruturas', 'obras', 'agricultura', 'fiscalizacao', 'ambiente']) && (
         <div className="space-y-0.5">
           <button
             onClick={() => {
@@ -1472,7 +1694,7 @@ export const AdminPage: React.FC = () => {
                     <span className="truncate">Direções Municipais</span>
                   </div>
                   <span className="text-[9px] font-bold bg-blue-100 text-[#1054A3] px-1.5 py-0.2 rounded">
-                    10
+                    {direcoesCount}
                   </span>
                 </button>
               )}
@@ -1499,7 +1721,9 @@ export const AdminPage: React.FC = () => {
                   <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-bold ${
                     activeMainTab === 'estrutura' && estruturaSubTab === 'escolas' ? 'bg-blue-200/60 text-[#1054A3]' : 'bg-slate-100 text-slate-600'
                   }`}>
-                    {(userSession.nivel === 'coordenador_instituicao' || (userSession.nivel as string) === 'gestor_instituicao') ? '1' : escolas.length}
+                    {(userSession.nivel === 'coordenador_instituicao' || (userSession.nivel as string) === 'gestor_instituicao')
+                      ? (userSession.instituicoesIds?.length || (userSession.instituicaoDesignada ? 1 : 0))
+                      : escolasCount}
                   </span>
                 </button>
               )}
@@ -1607,20 +1831,31 @@ export const AdminPage: React.FC = () => {
           {/* Sub-abas de Configurações */}
           {expandedMenus.configuracoes && (
             <div className="ml-3.5 pl-2 border-l border-slate-200 space-y-0.5 my-1">
-              <button
-                onClick={() => {
-                  setActiveMainTab('configuracoes');
-                  if (isMobile) setMobileMenuOpen(false);
-                }}
-                className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-[11px] transition-all cursor-pointer ${
-                  activeMainTab === 'configuracoes'
-                    ? 'bg-blue-50 text-[#1054A3] font-bold'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
-                }`}
-              >
-                <Settings className="w-3 h-3 shrink-0 text-slate-500" />
-                <span className="truncate">Contactos, Rodapé & Sede</span>
-              </button>
+              {[
+                { id: 'direcao' as const, label: 'Órgão de Direção', Icon: Building2 },
+                { id: 'geral' as const, label: 'Contactos, Rodapé & Sede', Icon: Phone },
+                { id: 'sobre' as const, label: 'Sobre o Município', Icon: Globe },
+                { id: 'urgencias' as const, label: 'Alertas & Urgências', Icon: AlertCircle },
+                { id: 'estatisticas' as const, label: 'Dados & Estatísticas', Icon: BarChart2 },
+                { id: 'editorial' as const, label: 'Política Editorial & SMS', Icon: Settings }
+              ].map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  onClick={() => {
+                    setActiveMainTab('configuracoes');
+                    setConfiguracoesSubTab(id);
+                    if (isMobile) setMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-[11px] transition-all cursor-pointer ${
+                    activeMainTab === 'configuracoes' && configuracoesSubTab === id
+                      ? 'bg-blue-50 text-[#1054A3] font-bold'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
+                  }`}
+                >
+                  <Icon className="w-3 h-3 shrink-0 text-slate-500" />
+                  <span className="truncate">{label}</span>
+                </button>
+              ))}
             </div>
           )}
         </div>
@@ -1628,6 +1863,35 @@ export const AdminPage: React.FC = () => {
 
     </div>
   );
+
+  // Perfil efetivo normalizado (sem nunca confundir cargo com perfil ou escalar desconhecidos)
+  const effectiveNivel = normalizeNivelAcesso(userSession.nivel);
+
+  // Bloqueio explícito para perfis desconhecidos ou mal identificados (nunca cai em CASO 3 / admin_geral)
+  if (effectiveNivel === 'desconhecido') {
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4 font-sans">
+        <div className="max-w-md w-full bg-white border border-rose-200 rounded-2xl p-6 shadow-sm space-y-4 text-center">
+          <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <div className="space-y-1">
+            <h1 className="text-base font-black text-slate-900">Perfil administrativo não reconhecido</h1>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              A sua conta não possui um perfil administrativo válido atribuído. Por segurança, o acesso ao painel foi bloqueado.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full py-2.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+          >
+            Terminar Sessão
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // =========================================================================
   // PAINEL DE GESTÃO (QUANDO AUTENTICADO)
@@ -1854,7 +2118,7 @@ export const AdminPage: React.FC = () => {
               {/* ========================================================================= */}
               {/* CASO A1: TELA EXECUTIVA DO ADMINISTRADOR (NÍVEL 1) */}
               {/* ========================================================================= */}
-              {userSession.nivel === 'admin_geral' && (
+              {effectiveNivel === 'admin_geral' && (
                 <div className="space-y-4 sm:space-y-6">
                   <AdminExecutiveOverview 
                     onNavigateToTab={handleNavigate} 
@@ -1866,7 +2130,7 @@ export const AdminPage: React.FC = () => {
               {/* ========================================================================= */}
               {/* CASO A2: TELA OPERACIONAL DO ADMIN TÉCNICO (NÍVEL 2) */}
               {/* ========================================================================= */}
-              {userSession.nivel === 'admin_auxiliar' && (
+              {effectiveNivel === 'admin_auxiliar' && (
                 <div className="space-y-6">
                   {/* Bloco 1: Saudação */}
                   <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs flex items-center justify-between">
@@ -1890,7 +2154,7 @@ export const AdminPage: React.FC = () => {
                         <span className="text-[11px] font-bold text-slate-500 uppercase">Utilizadores</span>
                         <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#1054A3]" />
                       </div>
-                      <p className="text-2xl font-black text-slate-900">{getStoredUsers().length}</p>
+                      <p className="text-2xl font-black text-slate-900">{usersStats.total}</p>
                       <p className="text-[11px] text-slate-500 font-medium truncate">Contas Registadas</p>
                     </div>
 
@@ -1903,7 +2167,7 @@ export const AdminPage: React.FC = () => {
                         <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#1054A3]" />
                       </div>
                       <p className="text-2xl font-black text-amber-600">
-                        {getStoredUsers().filter(u => u.status === 'Pendente').length}
+                        {usersStats.pendentes}
                       </p>
                       <p className="text-[11px] text-slate-500 font-medium truncate">Aguardando Validação</p>
                     </div>
@@ -1936,7 +2200,7 @@ export const AdminPage: React.FC = () => {
                   {/* Gestão Direta de Utilizadores para o Admin Técnico */}
                   <AdminUtilizadores
                     onShowFeedback={showFeedback}
-                    currentUserRole={userSession.nivel}
+                    currentUserRole="admin_auxiliar"
                     userDirecaoScope={userSession.direcaoId}
                     currentUserId={userSession.id}
                     currentUserEmail={userSession.email}
@@ -1947,42 +2211,65 @@ export const AdminPage: React.FC = () => {
               )}
 
               {/* ========================================================================= */}
-              {/* CASO B: DASHBOARDS CONTEXTUALIZADAS PARA OUTROS NÍVEIS (N3, N4, N5, N6, N7, N8) */}
+              {/* CASO B: DASHBOARDS CONTEXTUALIZADAS PARA OUTROS NÍVEIS */}
               {/* ========================================================================= */}
-              {userSession.nivel !== 'admin_geral' && userSession.nivel !== 'admin_auxiliar' && (
+              {effectiveNivel !== 'admin_geral' && effectiveNivel !== 'admin_auxiliar' && (
                 <div className="space-y-6">
                   
                   {/* CASO 1: COORDENADOR DE INSTITUIÇÃO -> VISÃO DA SUA INSTITUIÇÃO DE ACORDO COM A SUA DIREÇÃO */}
-                  {((userSession.nivel as string) === 'coordenador_instituicao' || (userSession.nivel as string) === 'gestor_instituicao' || (userSession.nivel as string) === 'operador_institucional' || (userSession.nivel as string) === 'operador' || userSession.ambitoTipo === 'instituicao') ? (
+                  {effectiveNivel === 'coordenador_instituicao' ? (
                     (() => {
-                      const rawDir = userSession.direcaoId || userSession.areaSetorial || '';
                       const instIds = (userSession.instituicoesIds || []).join(' ').toLowerCase();
                       const instDes = (userSession.instituicaoDesignada || '').toLowerCase();
-                      const combinedCoord = `${rawDir} ${instIds} ${instDes}`.toLowerCase();
+                      const combinedInst = `${instIds} ${instDes}`.toLowerCase();
 
-                      const canonicalCoordDir = rawDir
-                        ? normalizeDirecaoId(rawDir)
-                        : combinedCoord.includes('escola') || combinedCoord.includes('itttic') || combinedCoord.includes('educa')
-                        ? 'educacao'
-                        : combinedCoord.includes('hosp') || combinedCoord.includes('centro') || combinedCoord.includes('posto') || combinedCoord.includes('saud')
-                        ? 'saude'
-                        : combinedCoord.includes('mercado') || combinedCoord.includes('feira') || combinedCoord.includes('cantina') || combinedCoord.includes('loja') || combinedCoord.includes('promoc')
-                        ? 'promocao'
-                        : combinedCoord.includes('transp') || combinedCoord.includes('terminal') || combinedCoord.includes('paragem')
-                        ? 'transportes'
-                        : combinedCoord.includes('fiscal')
-                        ? 'fiscalizacao'
-                        : combinedCoord.includes('agri') || combinedCoord.includes('pesca') || combinedCoord.includes('coop')
-                        ? 'agricultura'
-                        : combinedCoord.includes('cultur') || combinedCoord.includes('clube') || combinedCoord.includes('turismo')
-                        ? 'cultura'
-                        : combinedCoord.includes('social') || combinedCoord.includes('orfan') || combinedCoord.includes('lar')
-                        ? 'social'
-                        : combinedCoord.includes('energ') || combinedCoord.includes('agua') || combinedCoord.includes('água') || combinedCoord.includes('chafariz')
-                        ? 'energia'
-                        : combinedCoord.includes('obra') || combinedCoord.includes('infraest') || combinedCoord.includes('habit')
-                        ? 'infraestruturas'
-                        : 'saude';
+                      const resolvedFromDir = resolveDirecaoFromUser(userSession, catalogDirecoes);
+                      const canonicalCoordDir = resolvedFromDir || (
+                        combinedInst.includes('escola') || combinedInst.includes('itttic') || combinedInst.includes('educa')
+                          ? 'educacao'
+                          : combinedInst.includes('hosp') || combinedInst.includes('centro') || combinedInst.includes('posto') || combinedInst.includes('saud')
+                          ? 'saude'
+                          : combinedInst.includes('mercado') || combinedInst.includes('feira') || combinedInst.includes('cantina') || combinedInst.includes('loja') || combinedInst.includes('promoc')
+                          ? 'promocao'
+                          : combinedInst.includes('transp') || combinedInst.includes('terminal') || combinedInst.includes('paragem')
+                          ? 'transportes'
+                          : combinedInst.includes('fiscal')
+                          ? 'fiscalizacao'
+                          : combinedInst.includes('agri') || combinedInst.includes('pesca') || combinedInst.includes('coop')
+                          ? 'agricultura'
+                          : combinedInst.includes('cultur') || combinedInst.includes('clube') || combinedInst.includes('turismo')
+                          ? 'cultura'
+                          : combinedInst.includes('social') || combinedInst.includes('orfan') || combinedInst.includes('lar')
+                          ? 'social'
+                          : combinedInst.includes('energ') || combinedInst.includes('agua') || combinedInst.includes('água') || combinedInst.includes('chafariz')
+                          ? 'energia'
+                          : combinedInst.includes('obra') || combinedInst.includes('infraest') || combinedInst.includes('habit')
+                          ? 'infraestruturas'
+                          : ''
+                      );
+
+                      if (!canonicalCoordDir) {
+                        if (!catalogDirecoesLoaded) {
+                          return (
+                            <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500">
+                              A carregar dados da sua instituição...
+                            </div>
+                          );
+                        }
+                        return (
+                          <div className="bg-white border border-amber-200 rounded-2xl p-6 sm:p-8 text-center space-y-2">
+                            <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+                              <AlertCircle className="w-5 h-5" />
+                            </div>
+                            <h3 className="text-sm font-black text-slate-900">
+                              Nenhuma instituição ou direção vinculada
+                            </h3>
+                            <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+                              Esta conta de coordenador ainda não possui uma direção ou instituição válida associada. Aguarde a ativação pelo Administrador Técnico.
+                            </p>
+                          </div>
+                        );
+                      }
 
                       if (canonicalCoordDir === 'educacao') {
                         return (
@@ -1997,7 +2284,21 @@ export const AdminPage: React.FC = () => {
                         );
                       }
 
-                      const coordConfigKey = resolveDirecaoConfigKey(canonicalCoordDir);
+                      if (canonicalCoordDir === 'saude') {
+                        return (
+                          <div className="space-y-4">
+                            <HealthExplorer
+                              userRole={userSession.nivel}
+                              isReadOnly={false}
+                              userInstituicoesIds={userSession.instituicoesIds}
+                              userInstituicaoDesignada={userSession.instituicaoDesignada}
+                              onShowFeedback={showFeedback}
+                            />
+                          </div>
+                        );
+                      }
+
+                      const coordConfigKey = resolveDirecaoConfigKey(canonicalCoordDir, catalogDirecoes);
                       if (coordConfigKey && DIRECAO_CONFIGS[coordConfigKey]) {
                         return (
                           <DirecaoExplorerPadrao
@@ -2012,37 +2313,57 @@ export const AdminPage: React.FC = () => {
                         );
                       }
 
-                      // Saúde ou Unidade Genérica
                       return (
-                        <div className="space-y-4">
-                          <AdminInstituicoes 
-                            onShowFeedback={showFeedback}
-                            userRole={userSession.nivel}
-                            userEmail={userSession.email}
-                            userDirecaoId={canonicalCoordDir || 'saude'}
-                            userAreaSetorial={userSession.areaSetorial || 'Saúde'}
-                            userInstituicoesIds={userSession.instituicoesIds}
-                            userInstituicaoDesignada={userSession.instituicaoDesignada}
-                          />
+                        <div className="bg-white border border-amber-200 rounded-2xl p-6 text-center space-y-2">
+                          <h3 className="text-sm font-black text-slate-900">Módulo institucional não identificado</h3>
+                          <p className="text-xs text-slate-600">
+                            Não foi possível identificar o setor desta instituição. Contacte o Administrador Técnico.
+                          </p>
                         </div>
                       );
                     })()
-                  ) : (userSession.nivel === 'gestor_direcao' || (userSession.ambitoTipo === 'direcao' && userSession.nivel === 'gestor_institucional')) ? (
-                    /* CASO 2: GESTOR DE DIREÇÃO (PACOTE COMPLETO UNIFORME PARA TODAS AS DIREÇÕES) */
+                  ) : effectiveNivel === 'gestor_direcao' ? (
+                    /* CASO 2: GESTOR DE DIREÇÃO (RESOLUÇÃO REAL PELO CATÁLOGO MYSQL, SEM FALLBACK PARA AdminDirecoes) */
                     (() => {
-                      const canonicalDirId = normalizeDirecaoId(userSession.direcaoId || 'educacao');
-                      const dirConfigKey = resolveDirecaoConfigKey(canonicalDirId);
+                      const canonicalDirId = resolveDirecaoFromUser(userSession, catalogDirecoes);
+
+                      if (!canonicalDirId) {
+                        if (!catalogDirecoesLoaded) {
+                          return (
+                            <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500">
+                              A identificar a sua direção municipal...
+                            </div>
+                          );
+                        }
+                        return (
+                          <div className="bg-white border border-rose-200 rounded-2xl p-6 sm:p-8 text-center space-y-2">
+                            <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+                              <AlertCircle className="w-5 h-5" />
+                            </div>
+                            <h3 className="text-sm font-black text-slate-900">
+                              Direção Municipal não identificada
+                            </h3>
+                            <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+                              Não foi possível corresponder a direção atribuída à sua conta ({userSession.direcaoNome || userSession.direcaoId || 'sem vínculo'}) com o catálogo oficial. Por segurança, nenhuma outra direção foi aberta automaticamente. Contacte o Administrador Técnico.
+                            </p>
+                          </div>
+                        );
+                      }
+
+                      const dirConfigKey = resolveDirecaoConfigKey(canonicalDirId, catalogDirecoes);
                       const direcaoCfg = DIRECAO_CONFIGS[dirConfigKey];
 
                       const renderFerramentasSetoriais = () => {
                         if (canonicalDirId === 'transportes') {
+                          const resolvedTab = (['pedidos', 'protocolos', 'estados', 'encaminhamentos'].includes(sectorSubTab) ? sectorSubTab : 'pedidos') as 'pedidos' | 'protocolos' | 'estados' | 'encaminhamentos';
                           return (
                             <AdminTransportesModule 
                               onShowFeedback={showFeedback} 
                               userRole={userSession.nivel} 
                               isReadOnly={false}
                               userInstituicoesIds={userSession.instituicoesIds} 
-                              userInstituicaoDesignada={userSession.instituicaoDesignada} 
+                              userInstituicaoDesignada={userSession.instituicaoDesignada}
+                              controlledTab={resolvedTab}
                             />
                           );
                         }
@@ -2058,41 +2379,39 @@ export const AdminPage: React.FC = () => {
                           );
                         }
                         if (canonicalDirId === 'fiscalizacao') {
+                          const resolvedTab = (['info', 'acoes', 'avisos', 'contactos'].includes(sectorSubTab) ? sectorSubTab : 'info') as 'info' | 'acoes' | 'avisos' | 'contactos';
                           return (
                             <AdminFiscalizacaoSection 
                               onShowFeedback={showFeedback} 
                               isReadOnly={false} 
-                              userRole={userSession.nivel} 
+                              userRole={userSession.nivel}
+                              controlledTab={resolvedTab}
                             />
                           );
                         }
                         if (canonicalDirId === 'agricultura') {
+                          const resolvedTab = (['info', 'programas', 'apoios', 'avisos', 'contactos'].includes(sectorSubTab) ? sectorSubTab : 'info') as 'info' | 'programas' | 'apoios' | 'avisos' | 'contactos';
                           return (
                             <AdminAgriculturaSection 
                               onShowFeedback={showFeedback} 
                               isReadOnly={false} 
-                              userRole={userSession.nivel} 
+                              userRole={userSession.nivel}
+                              controlledTab={resolvedTab}
                             />
                           );
                         }
                         if (canonicalDirId === 'social') {
+                          const resolvedTab = (['info', 'programas', 'atividades', 'avisos', 'contactos'].includes(sectorSubTab) ? sectorSubTab : 'info') as 'info' | 'programas' | 'atividades' | 'avisos' | 'contactos';
                           return (
                             <AdminAcaoSocialSection 
                               onShowFeedback={showFeedback} 
                               isReadOnly={false} 
-                              userRole={userSession.nivel} 
+                              userRole={userSession.nivel}
+                              controlledTab={resolvedTab}
                             />
                           );
                         }
-                        return (
-                          <AdminDirecoes 
-                            onShowFeedback={showFeedback} 
-                            isReadOnly={false} 
-                            userRole={userSession.nivel} 
-                            userEmail={userSession.email}
-                            userDirecaoScope={canonicalDirId} 
-                          />
-                        );
+                        return null;
                       };
 
                       const renderCatalogoInstituicoes = () => {
@@ -2132,82 +2451,24 @@ export const AdminPage: React.FC = () => {
                           );
                         }
                         return (
-                          <AdminDirecoes 
-                            onShowFeedback={showFeedback} 
-                            isReadOnly={false} 
-                            userRole={userSession.nivel} 
-                            userEmail={userSession.email}
-                            userDirecaoScope={canonicalDirId} 
-                          />
+                          <div className="bg-white border border-rose-200 rounded-2xl p-6 text-center space-y-2">
+                            <h3 className="text-sm font-black text-slate-900">Módulo da direção indisponível</h3>
+                            <p className="text-xs text-slate-600">
+                              A direção "{userSession.direcaoNome || canonicalDirId}" ainda não possui catálogo operacional configurado. Contacte o Administrador Técnico.
+                            </p>
+                          </div>
                         );
                       };
 
-                      const hasFerramentasTab = canonicalDirId !== 'educacao' && canonicalDirId !== 'saude';
+                      const hasFerramentasTab = ['transportes', 'promocao', 'fiscalizacao', 'agricultura', 'social'].includes(canonicalDirId);
+                      const effectiveGestorTab = (!hasFerramentasTab && gestorDirecaoTab === 'ferramentas') ? 'instituicoes' : gestorDirecaoTab;
 
-                      return (
-                        <div className="space-y-4">
-                          <div className="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs inline-flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setGestorDirecaoTab('instituicoes')}
-                              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-                                gestorDirecaoTab === 'instituicoes'
-                                  ? 'bg-[#1054A3] text-white shadow-xs'
-                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                              }`}
-                            >
-                              <Building2 className="w-3.5 h-3.5" />
-                              <span>Instituições & Cadastro</span>
-                            </button>
-
-                            {hasFerramentasTab && (
-                              <button
-                                type="button"
-                                onClick={() => setGestorDirecaoTab('ferramentas')}
-                                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-                                  gestorDirecaoTab === 'ferramentas'
-                                    ? 'bg-[#1054A3] text-white shadow-xs'
-                                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                                }`}
-                              >
-                                <Layers className="w-3.5 h-3.5" />
-                                <span>Gestão Setorial</span>
-                              </button>
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={() => setGestorDirecaoTab('protocolos')}
-                              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-                                gestorDirecaoTab === 'protocolos'
-                                  ? 'bg-[#1054A3] text-white shadow-xs'
-                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                              }`}
-                            >
-                              <FileCheck2 className="w-3.5 h-3.5" />
-                              <span>Protocolos & Licenciamento</span>
-                            </button>
-                          </div>
-
-                          {gestorDirecaoTab === 'instituicoes' && renderCatalogoInstituicoes()}
-                          {gestorDirecaoTab === 'ferramentas' && hasFerramentasTab && renderFerramentasSetoriais()}
-                          {gestorDirecaoTab === 'protocolos' && (
-                            <AdminProtocolosDirecao
-                              onShowFeedback={showFeedback}
-                              userRole={userSession.nivel}
-                              userEmail={userSession.email}
-                              userName={userSession.nome}
-                              userDirecaoId={canonicalDirId}
-                              userCargo={userSession.cargo}
-                              userAmbitoTipo={userSession.ambitoTipo}
-                              onNavigateToEntidade={() => setGestorDirecaoTab('instituicoes')}
-                            />
-                          )}
-                        </div>
-                      );
+                      return effectiveGestorTab === 'ferramentas' && hasFerramentasTab
+                        ? renderFerramentasSetoriais()
+                        : renderCatalogoInstituicoes();
                     })()
-                  ) : (
-                    /* CASO 3: DEMAIS NÍVEIS (N3, N4, N6, N7, N8) -> DASHBOARD SETORIAL PADRÃO */
+                  ) : (effectiveNivel === 'secretaria_geral' || effectiveNivel === 'admin_plataforma' || effectiveNivel === 'visualizador') ? (
+                    /* CASO 3: ESTRITAMENTE SECRETARIA GERAL, ADMIN DA PLATAFORMA E VISUALIZADOR */
                     <div className="space-y-6">
                       {/* Indicadores Contextuais da Função */}
                       <div className="space-y-3">
@@ -2225,12 +2486,12 @@ export const AdminPage: React.FC = () => {
                             <div
                               key={kpi.id}
                               onClick={() => {
-                                if (kpi.moduloAlvo && userSession.nivel !== 'visualizador') {
+                                if (kpi.moduloAlvo && effectiveNivel !== 'visualizador') {
                                   handleNavigate(kpi.moduloAlvo, kpi.subTabAlvo);
                                 }
                               }}
                               className={`bg-white border border-slate-200 rounded-xl p-4 sm:p-5 shadow-xs transition-all ${
-                                kpi.moduloAlvo && userSession.nivel !== 'visualizador' 
+                                kpi.moduloAlvo && effectiveNivel !== 'visualizador' 
                                   ? 'cursor-pointer hover:border-[#1054A3]' 
                                   : ''
                               }`}
@@ -2239,7 +2500,7 @@ export const AdminPage: React.FC = () => {
                                 <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                                   {kpi.label}
                                 </span>
-                                {kpi.moduloAlvo && userSession.nivel !== 'visualizador' && (
+                                {kpi.moduloAlvo && effectiveNivel !== 'visualizador' && (
                                   <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
                                 )}
                               </div>
@@ -2256,7 +2517,7 @@ export const AdminPage: React.FC = () => {
                         </div>
                       </div>
                     </div>
-                  )}
+                  ) : null}
 
                 </div>
               )}
@@ -2265,7 +2526,7 @@ export const AdminPage: React.FC = () => {
           )}
 
           {/* MENU EXCLUSIVO DO ADMINISTRADOR: DIREÇÕES MUNICIPAIS & UNIDADES TUTELADAS */}
-          {activeMainTab === 'direcoes_admin' && (
+          {activeMainTab === 'direcoes_admin' && effectiveNivel === 'admin_geral' && (
             <div className="space-y-6 animate-in fade-in duration-200">
               <AdminDirecoesExecutivas
                 onNavigateToTab={handleNavigate}
@@ -2274,95 +2535,27 @@ export const AdminPage: React.FC = () => {
             </div>
           )}
 
-          {/* MENU 2: IMPRENSA & COMUNICAÇÃO (Organizado em sub-abas) */}
+          {/* MENU 2: IMPRENSA & COMUNICAÇÃO (Navegação pelas sub-abas do menu lateral) */}
           {activeMainTab === 'comunicacao' && !isAdminOrAdjunto && (
             <div className="space-y-6 animate-in fade-in duration-200">
-              
-              {/* Barra de Navegação Minimalista por Abas */}
-              <div className="bg-slate-100/90 p-1 sm:p-1.5 rounded-xl border border-slate-200/80 inline-flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar max-w-full">
-                {hasPermission('noticias') && (
-                  <button
-                    onClick={() => setComunicacaoSubTab('noticias')}
-                    className={`px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-all flex items-center gap-1.5 sm:gap-2 shrink-0 cursor-pointer ${
-                      comunicacaoSubTab === 'noticias'
-                        ? 'bg-white text-[#1054A3] shadow-xs font-bold border border-slate-200/80'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                    }`}
-                  >
-                    <Newspaper className="w-3.5 h-3.5 text-[#1054A3]" />
-                    <span>Notícias & Comunicados</span>
-                    <span className={`px-1.5 py-0.2 rounded-full text-[9px] sm:text-[10px] font-bold ${
-                      comunicacaoSubTab === 'noticias' ? 'bg-blue-50 text-[#1054A3]' : 'bg-slate-200 text-slate-700'
-                    }`}>
-                      {noticiasCount}
-                    </span>
-                  </button>
-                )}
-
-                {hasPermission('eventos') && (
-                  <button
-                    onClick={() => setComunicacaoSubTab('eventos')}
-                    className={`px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-all flex items-center gap-1.5 sm:gap-2 shrink-0 cursor-pointer ${
-                      comunicacaoSubTab === 'eventos'
-                        ? 'bg-white text-[#1054A3] shadow-xs font-bold border border-slate-200/80'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                    }`}
-                  >
-                    <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Agenda de Eventos</span>
-                  </button>
-                )}
-
-                {hasPermission('galeria') && (
-                  <button
-                    onClick={() => setComunicacaoSubTab('galeria')}
-                    className={`px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-all flex items-center gap-1.5 sm:gap-2 shrink-0 cursor-pointer ${
-                      comunicacaoSubTab === 'galeria'
-                        ? 'bg-white text-[#1054A3] shadow-xs font-bold border border-slate-200/80'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                    }`}
-                  >
-                    <Image className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Galeria Fotográfica</span>
-                  </button>
-                )}
-
-                {(hasPermission('carrossel') || hasPermission('galeria')) && (
-                  <button
-                    onClick={() => setComunicacaoSubTab('carrossel')}
-                    className={`px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-all flex items-center gap-1.5 sm:gap-2 shrink-0 cursor-pointer ${
-                      comunicacaoSubTab === 'carrossel'
-                        ? 'bg-white text-[#1054A3] shadow-xs font-bold border border-slate-200/80'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                    }`}
-                  >
-                    <Layers className="w-3.5 h-3.5 text-[#1054A3]" />
-                    <span>Carrossel do Início</span>
-                  </button>
-                )}
-
-                {hasPermission('faq') && (
-                  <button
-                    onClick={() => setComunicacaoSubTab('faq')}
-                    className={`px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-all flex items-center gap-1.5 sm:gap-2 shrink-0 cursor-pointer ${
-                      comunicacaoSubTab === 'faq'
-                        ? 'bg-white text-[#1054A3] shadow-xs font-bold border border-slate-200/80'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                    }`}
-                  >
-                    <HelpCircle className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Perguntas Frequentes (FAQ)</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Conteúdo da Sub-Aba Ativa */}
-              {comunicacaoSubTab === 'noticias' && (
-                <AdminNoticias onShowFeedback={showFeedback} userRole={userSession.nivel} currentUser={userSession} />
+              {(comunicacaoSubTab === 'noticias' || comunicacaoSubTab === 'propostas_noticias') && (
+                <AdminNoticias
+                  onShowFeedback={showFeedback}
+                  onNavigateToTab={handleNavigate}
+                  userRole={userSession.nivel}
+                  currentUser={userSession}
+                  controlledSubTab={comunicacaoSubTab === 'propostas_noticias' ? 'propostas_direcoes' : 'noticias'}
+                />
               )}
 
-              {comunicacaoSubTab === 'eventos' && (
-                <AdminEventos onShowFeedback={showFeedback} userRole={userSession.nivel} currentUser={userSession} />
+              {(comunicacaoSubTab === 'eventos' || comunicacaoSubTab === 'propostas_eventos') && (
+                <AdminEventos
+                  onShowFeedback={showFeedback}
+                  userRole={userSession.nivel}
+                  currentUser={userSession}
+                  controlledSubTab={comunicacaoSubTab === 'propostas_eventos' ? 'propostas' : 'agenda'}
+                  onNavigateToPropostas={() => handleNavigate('comunicacao', 'propostas_eventos')}
+                />
               )}
 
               {comunicacaoSubTab === 'galeria' && (
@@ -2376,25 +2569,34 @@ export const AdminPage: React.FC = () => {
               {comunicacaoSubTab === 'faq' && (
                 <AdminFAQ onShowFeedback={showFeedback} userRole={userSession.nivel} />
               )}
-
             </div>
           )}
 
           {/* MENU: DOCUMENTOS & PROTOCOLOS / BALCÃO ÚNICO DE ATENDIMENTO */}
           {activeMainTab === 'servicos' && (
             <div className="space-y-6 animate-in fade-in duration-200">
-              {(userSession.nivel === 'atendimento_municipe' || userSession.nivel === 'atendente' || userSession.nivel === 'secretaria_geral') ? (
-                <AdminAtendenteBalcao
-                  userRole={userSession.nivel}
-                  userEmail={userSession.email}
-                  userNome={userSession.nome}
-                  userCargo={userSession.cargo}
-                  direcaoId={userSession.direcaoId}
-                  direcaoNome={userSession.direcaoNome}
-                  ambitoTipo={userSession.ambitoTipo}
-                  onShowFeedback={showFeedback}
-                />
-              ) : (
+              {(userSession.nivel === 'atendimento_municipe' || userSession.nivel === 'atendente' || userSession.nivel === 'secretaria_geral') ? (() => {
+                const catMap: Record<string, 'todos' | 'sms_direccoes' | 'orgao' | 'contactos' | 'conselhos'> = {
+                  atendimento_todos: 'todos',
+                  atendimento_sms: 'sms_direccoes',
+                  atendimento_orgao: 'orgao',
+                  atendimento_contactos: 'contactos',
+                  atendimento_conselhos: 'conselhos'
+                };
+                return (
+                  <AdminAtendenteBalcao
+                    userRole={userSession.nivel}
+                    userEmail={userSession.email}
+                    userNome={userSession.nome}
+                    userCargo={userSession.cargo}
+                    direcaoId={userSession.direcaoId}
+                    direcaoNome={userSession.direcaoNome}
+                    ambitoTipo={userSession.ambitoTipo}
+                    onShowFeedback={showFeedback}
+                    controlledCategoria={catMap[servicosSubTab] || 'todos'}
+                  />
+                );
+              })() : (
                 <AdminComunicacoesSMS
                   direcaoFiltroId={userSession.direcaoId}
                   direcaoNome={userSession.direcaoNome}
@@ -2405,109 +2607,20 @@ export const AdminPage: React.FC = () => {
                   userCargo={userSession.cargo}
                   userInstituicoesIds={userSession.instituicoesIds}
                   userInstituicaoDesignada={userSession.instituicaoDesignada}
-                  initialTab="protocolos"
+                  controlledWorkflowTab={servicosSubTab === 'comunicados_direcao' ? 'interno' : 'protocolos'}
                 />
               )}
             </div>
           )}
 
-          {/* MENU 4: ÓRGÃOS MUNICIPAIS (DIREÇÕES, ESCOLAS & HOSPITAIS) */}
-          {activeMainTab === 'estrutura' && (
+          {/* MENU 4: ÓRGÃOS MUNICIPAIS (Navegação pelas sub-abas do menu lateral; bloqueado para Admin Técnico) */}
+          {activeMainTab === 'estrutura' && effectiveNivel !== 'admin_auxiliar' && (
             <div className="space-y-6 animate-in fade-in duration-200">
-              
-              {/* Barra de Navegação por Sub-Abas dos Órgãos Municipais */}
-              {(userSession.nivel as string) !== 'gestor_instituicao' && (userSession.nivel as string) !== 'operador_institucional' && (
-                <div className="bg-white p-1.5 sm:p-2 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                  {hasPermission('direcoes') && (
-                    <button
-                      onClick={() => setEstruturaSubTab('direcoes')}
-                      className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
-                        estruturaSubTab === 'direcoes'
-                          ? 'bg-[#1054A3] text-white shadow-xs font-bold'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                      }`}
-                    >
-                      <Building2 className={`w-3.5 h-3.5 ${estruturaSubTab === 'direcoes' ? 'text-white' : 'text-[#1054A3]'}`} />
-                      <span>Direções Municipais</span>
-                      <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                        estruturaSubTab === 'direcoes' ? 'bg-white/20 text-white' : 'bg-blue-100 text-[#1054A3]'
-                      }`}>
-                        10
-                      </span>
-                    </button>
-                  )}
-
-                  {hasPermission('escolas') && (
-                    <button
-                      onClick={() => setEstruturaSubTab('escolas')}
-                      className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
-                        estruturaSubTab === 'escolas'
-                          ? 'bg-[#1054A3] text-white shadow-xs font-bold'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                      }`}
-                    >
-                      <GraduationCap className={`w-3.5 h-3.5 ${estruturaSubTab === 'escolas' ? 'text-white' : 'text-slate-500'}`} />
-                      <span>Rede Escolar</span>
-                      <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                        estruturaSubTab === 'escolas' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
-                      }`}>
-                        {escolas.length}
-                      </span>
-                    </button>
-                  )}
-
-                  {hasPermission('hospitais') && (
-                    <button
-                      onClick={() => setEstruturaSubTab('hospitais')}
-                      className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
-                        estruturaSubTab === 'hospitais'
-                          ? 'bg-[#1054A3] text-white shadow-xs font-bold'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                      }`}
-                    >
-                      <HeartPulse className={`w-3.5 h-3.5 ${estruturaSubTab === 'hospitais' ? 'text-white' : 'text-slate-500'}`} />
-                      <span>Unidades de Saúde</span>
-                    </button>
-                  )}
-
-                  {[
-                    { key: 'transportes' as const, label: 'Transportes & Tráfego', Icon: Truck },
-                    { key: 'promocao' as const, label: 'Promoção Económica', Icon: Store },
-                    { key: 'social' as const, label: 'Ação Social', Icon: Users },
-                    { key: 'cultura' as const, label: 'Cultura & Desporto', Icon: Bookmark },
-                    { key: 'energia' as const, label: 'Energia & Águas', Icon: Activity },
-                    { key: 'infraestruturas' as const, label: 'Infraestruturas & Obras', Icon: Layers },
-                    { key: 'agricultura' as const, label: 'Agricultura & Pescas', Icon: Globe },
-                    { key: 'fiscalizacao' as const, label: 'Fiscalização', Icon: ShieldCheck }
-                  ].map(({ key, label, Icon }) => {
-                    const permAllowed = key === 'infraestruturas' ? (hasPermission('infraestruturas') || hasPermission('obras')) : hasPermission(key);
-                    if (!permAllowed) return null;
-                    return (
-                      <button
-                        key={key}
-                        onClick={() => setEstruturaSubTab(key)}
-                        className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
-                          estruturaSubTab === key
-                            ? 'bg-[#1054A3] text-white shadow-xs font-bold'
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                        }`}
-                      >
-                        <Icon className={`w-3.5 h-3.5 ${estruturaSubTab === key ? 'text-white' : 'text-slate-500'}`} />
-                        <span>{label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
               {/* Conteúdo da Sub-Aba Ativa */}
               {estruturaSubTab === 'direcoes' && (
-                <AdminDirecoes 
-                  onShowFeedback={showFeedback} 
-                  isReadOnly={userSession.nivel === 'visualizador' || userSession.nivel === 'admin_geral' || userSession.nivel === 'admin_auxiliar'} 
-                  userRole={userSession.nivel} 
-                  userEmail={userSession.email}
-                  userDirecaoScope={userSession.ambitoTipo === 'direcao' ? userSession.direcaoId : undefined}
+                <AdminDirecoesExecutivas
+                  onNavigateToTab={handleNavigate}
+                  onShowFeedback={showFeedback}
                 />
               )}
 
@@ -2525,7 +2638,7 @@ export const AdminPage: React.FC = () => {
                 <div className="space-y-4">
                   <HealthExplorer 
                     userRole={userSession.nivel} 
-                    isReadOnly={userSession.nivel === 'visualizador' || userSession.nivel === 'atendimento_municipe'} 
+                    isReadOnly={userSession.nivel === 'visualizador' || userSession.nivel === 'atendimento_municipe' || userSession.nivel === 'admin_geral' || userSession.nivel === 'admin_auxiliar'} 
                     userInstituicoesIds={userSession.instituicoesIds}
                     userInstituicaoDesignada={userSession.instituicaoDesignada}
                     onShowFeedback={showFeedback} 
@@ -2538,7 +2651,7 @@ export const AdminPage: React.FC = () => {
                   <DirecaoExplorerPadrao
                     config={DIRECAO_CONFIGS.transportes}
                     isPainelAdmin={true}
-                    isReadOnly={userSession.nivel === 'visualizador'}
+                    isReadOnly={userSession.nivel === 'visualizador' || userSession.nivel === 'admin_geral' || userSession.nivel === 'admin_auxiliar'}
                     userRole={userSession.nivel}
                     userInstituicoesIds={userSession.instituicoesIds}
                     userInstituicaoDesignada={userSession.instituicaoDesignada}
@@ -2547,6 +2660,7 @@ export const AdminPage: React.FC = () => {
                   <AdminTransportesModule 
                     onShowFeedback={showFeedback} 
                     userRole={userSession.nivel}
+                    isReadOnly={userSession.nivel === 'visualizador' || userSession.nivel === 'admin_geral' || userSession.nivel === 'admin_auxiliar'}
                     userInstituicoesIds={userSession.instituicoesIds}
                     userInstituicaoDesignada={userSession.instituicaoDesignada}
                   />
@@ -2558,7 +2672,7 @@ export const AdminPage: React.FC = () => {
                   <DirecaoExplorerPadrao
                     config={DIRECAO_CONFIGS.promocao}
                     isPainelAdmin={true}
-                    isReadOnly={userSession.nivel === 'visualizador'}
+                    isReadOnly={userSession.nivel === 'visualizador' || userSession.nivel === 'admin_geral' || userSession.nivel === 'admin_auxiliar'}
                     userRole={userSession.nivel}
                     userInstituicoesIds={userSession.instituicoesIds}
                     userInstituicaoDesignada={userSession.instituicaoDesignada}
@@ -2566,7 +2680,7 @@ export const AdminPage: React.FC = () => {
                   />
                   <AdminPromocaoEconomica 
                     onShowFeedback={showFeedback} 
-                    isReadOnly={userSession.nivel === 'visualizador'} 
+                    isReadOnly={userSession.nivel === 'visualizador' || userSession.nivel === 'admin_geral' || userSession.nivel === 'admin_auxiliar'} 
                     userRole={userSession.nivel}
                     userInstituicoesIds={userSession.instituicoesIds}
                     userInstituicaoDesignada={userSession.instituicaoDesignada}
@@ -2583,7 +2697,7 @@ export const AdminPage: React.FC = () => {
                   <DirecaoExplorerPadrao
                     config={cfg}
                     isPainelAdmin={true}
-                    isReadOnly={userSession.nivel === 'visualizador'}
+                    isReadOnly={userSession.nivel === 'visualizador' || userSession.nivel === 'admin_geral' || userSession.nivel === 'admin_auxiliar'}
                     userRole={userSession.nivel}
                     userInstituicoesIds={userSession.instituicoesIds}
                     userInstituicaoDesignada={userSession.instituicaoDesignada}
@@ -2613,7 +2727,11 @@ export const AdminPage: React.FC = () => {
           {/* MENU 6: CONFIGURAÇÕES GLOBAIS - EXCLUSIVO ADMINISTRADOR DA PLATAFORMA DIGITAL */}
           {activeMainTab === 'configuracoes' && (userSession.nivel === 'admin_plataforma' || (userSession.nivel as string) === 'gestor_conteudo') && (
             <div className="space-y-6 animate-in fade-in duration-200">
-              <AdminConfiguracoes onShowFeedback={showFeedback} userRole={userSession.nivel} />
+              <AdminConfiguracoes
+                onShowFeedback={showFeedback}
+                userRole={userSession.nivel}
+                activeSubTab={configuracoesSubTab}
+              />
             </div>
           )}
 
@@ -2632,6 +2750,121 @@ export const AdminPage: React.FC = () => {
         />
       )}
 
+
+      {/* MODAL BLOQUEANTE DE ALTERAÇÃO OBRIGATÓRIA DE PALAVRA-PASSE NO 1.º ACESSO */}
+      {isAuthenticated && userSession.mustChangePassword && (
+        <div className="fixed inset-0 z-[100] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6 space-y-4">
+            <div className="space-y-1">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700">
+                Segurança Obrigatória
+              </span>
+              <h2 className="text-lg font-black text-slate-900">
+                Altere a sua palavra-passe inicial
+              </h2>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Por segurança, todas as contas iniciais exigem a definição de uma nova palavra-passe pessoal (mínimo de 8 caracteres) antes de aceder ao painel.
+              </p>
+            </div>
+
+            {forcePwdError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
+                {forcePwdError}
+              </div>
+            )}
+
+            <form
+              className="space-y-3"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setForcePwdError('');
+                if (!forcePwdAtual || forcePwdNova.trim().length < 8) {
+                  setForcePwdError('Indique a palavra-passe inicial atual e uma nova com pelo menos 8 caracteres.');
+                  return;
+                }
+                if (forcePwdNova.trim() === forcePwdAtual) {
+                  setForcePwdError('A nova palavra-passe deve ser diferente da palavra-passe inicial.');
+                  return;
+                }
+                if (forcePwdNova !== forcePwdConfirm) {
+                  setForcePwdError('A confirmação não coincide com a nova palavra-passe.');
+                  return;
+                }
+                setForcePwdSaving(true);
+                try {
+                  const res = await apiAlterarSenha(forcePwdAtual, forcePwdNova.trim());
+                  if (!res.sucesso) {
+                    setForcePwdError(res.message || 'Não foi possível alterar a palavra-passe.');
+                    return;
+                  }
+                  const updatedSession: AdminUserSession = {
+                    ...userSession,
+                    mustChangePassword: false
+                  };
+                  setUserSession(updatedSession);
+                  guardarSessao(updatedSession, obterTokenSessao() || '', activeMainTab);
+                  setForcePwdAtual('');
+                  setForcePwdNova('');
+                  setForcePwdConfirm('');
+                  showFeedback('Palavra-passe alterada com sucesso. Bem-vindo ao painel.');
+                } finally {
+                  setForcePwdSaving(false);
+                }
+              }}
+            >
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Palavra-passe inicial atual</label>
+                <input
+                  type="password"
+                  required
+                  value={forcePwdAtual}
+                  onChange={(e) => setForcePwdAtual(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#1054A3] focus:border-[#1054A3] outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Nova palavra-passe (mín. 8 caracteres)</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={forcePwdNova}
+                  onChange={(e) => setForcePwdNova(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#1054A3] focus:border-[#1054A3] outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Confirmar nova palavra-passe</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={forcePwdConfirm}
+                  onChange={(e) => setForcePwdConfirm(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#1054A3] focus:border-[#1054A3] outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-900 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer"
+                >
+                  Terminar Sessão
+                </button>
+                <button
+                  type="submit"
+                  disabled={forcePwdSaving}
+                  className="px-4 py-2 text-xs font-bold text-white bg-[#1054A3] hover:bg-[#0d4382] rounded-xl disabled:opacity-60 cursor-pointer"
+                >
+                  {forcePwdSaving ? 'A guardar...' : 'Guardar Nova Senha'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
     </div>
   );

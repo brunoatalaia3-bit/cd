@@ -23,6 +23,21 @@ import {
   buildFaqPhpPayload,
   mapPhpEstatisticasToCards,
   normalizePortalImageUrl,
+  resolveCatalogDirecaoId,
+  resolveCatalogDistritoId,
+  mapProgramaFromPhp,
+  buildProgramaPhpPayload,
+  mapOperacaoFromPhp,
+  buildOperacaoPhpPayload,
+  mapAvisoFromPhp,
+  buildAvisoPhpPayload,
+  mapOcorrenciaConselhoFromPhp,
+  buildOcorrenciaConselhoPhpPayload,
+  mapIndicadorFromPhp,
+  buildIndicadorPhpPayload,
+  mapLinkServicoFromPhp,
+  buildLinkServicoPhpPayload,
+  mapAuditoriaLogFromPhp,
   type PhpCatalogs
 } from '../phpContracts.ts';
 import {
@@ -118,6 +133,18 @@ describe('PHP Auth & User Contract Adapters', () => {
     const parsed = normalizePhpPermissions({});
     assert.deepEqual(parsed.permissoes, ['visualizar']);
     assert.deepEqual(parsed.modulosAutorizados, ['todas']);
+  });
+
+  it('normalizes PHP perfil admin_tecnico to frontend role admin_auxiliar', () => {
+    const user = normalizeUserFromPhp({
+      id: 11,
+      nome: 'Bruno João',
+      email: 'bruno@cacuaco.gov.ao',
+      perfil_codigo: 'admin_tecnico',
+      ambito: 'municipio'
+    });
+    assert.equal(user.nivel, 'admin_auxiliar');
+    assert.equal(user.nivel_acesso, 'admin_auxiliar');
   });
 });
 
@@ -483,17 +510,8 @@ describe('Phase 2 Carrossel, Galeria, FAQs, Estatísticas & Auth/Module Helpers'
     );
   });
 
-  it('parses selective VITE_PHP_MODULES activation & builds CSRF headers safely', () => {
-    const emptyFb = parseEnabledPhpModules('', 'firebase');
-    assert.equal(emptyFb.size, 0);
-
-    const partialFb = parseEnabledPhpModules('carrossel, faqs , estatisticas', 'firebase');
-    assert.equal(partialFb.has('carrossel'), true);
-    assert.equal(partialFb.has('faqs'), true);
-    assert.equal(partialFb.has('estatisticas'), true);
-    assert.equal(partialFb.has('auth'), false);
-
-    const fullPhp = parseEnabledPhpModules('', 'php');
+  it('enforces exclusive PHP API activation & builds CSRF headers safely', () => {
+    const fullPhp = parseEnabledPhpModules();
     assert.equal(fullPhp.has('all'), true);
 
     assert.equal(readCookieValue('cacuaco_csrf', 'foo=1; cacuaco_csrf=abc%3D123; bar=2'), 'abc=123');
@@ -544,5 +562,76 @@ describe('Image URL Normalization (Zero External Fallback Domain)', () => {
       resolvePortalAssetUrl('/IMG-20260703-WA0032.webp', '/'),
       '/IMG-20260703-WA0032.webp'
     );
+  });
+
+  it('enforces all sector modules under exclusive PHP/MySQL mode', () => {
+    const full = parseEnabledPhpModules();
+    assert.equal(full.has('all'), true);
+  });
+
+  it('maps sector modules (programas, operacoes, avisos, conselhos, indicadores, links_servicos, auditoria)', () => {
+    assert.equal(resolveCatalogDirecaoId(MOCK_CATALOGS, 'DME'), 1);
+    assert.equal(resolveCatalogDirecaoId(MOCK_CATALOGS, 'saude'), 2);
+    assert.equal(resolveCatalogDistritoId(MOCK_CATALOGS, 'Cacuaco Sede'), MOCK_CATALOGS.distritos[0] ? Number(MOCK_CATALOGS.distritos[0].id) : null);
+
+    const progPayload = buildProgramaPhpPayload(
+      { id: 'proj-1', nome: 'Reabilitação Escolar', descricao: '24 salas', estado: 'Em Execução', dataInicio: '2026-03-01', dataFimEstimada: '2026-12-31', orcamentoKz: '120.000.000 Kz', visibilidade: 'publico' },
+      1
+    );
+    assert.equal(progPayload.direcao_id, 1);
+    assert.equal(progPayload.estado, 'ativo');
+    assert.equal(progPayload.orcamento_kz, 120000000);
+    const progMapped = mapProgramaFromPhp({ id: 7, direcao_id: 1, titulo: 'Reabilitação Escolar', estado: 'concluido', orcamento_kz: 500000, visibilidade: 'publico' });
+    assert.equal(progMapped.id, '7');
+    assert.equal(progMapped.estado, 'Concluído');
+    assert.equal(progMapped.percentualExecucao, 100);
+
+    const opPayload = buildOperacaoPhpPayload(
+      { id: 'oc-1', titulo: 'Vistoria Mercado', descricao: 'Ação fiscal', localOuInstituicao: 'Kikolo', estado: 'Em Execução', visibilidade: 'interno', dataRegisto: '2026-09-01' },
+      4,
+      { tipoOperacao: 'fiscalizacao' }
+    );
+    assert.equal(opPayload.tipo_operacao, 'fiscalizacao');
+    assert.equal(opPayload.estado, 'em_curso');
+    const opMapped = mapOperacaoFromPhp({ id: 9, direcao_id: 4, titulo: 'Vistoria Mercado', estado: 'concluida', visibilidade: 'restrito', progresso_pct: 100 });
+    assert.equal(opMapped.estado, 'Resolvido');
+    assert.equal(opMapped.visibilidade, 'operacional');
+
+    const avisoPayload = buildAvisoPhpPayload({ titulo: 'Corte programado', conteudo: 'Manutenção rede', prioridade: 'urgente', estado: 'publicado' }, 2);
+    assert.equal(avisoPayload.prioridade, 'urgente');
+    assert.equal(mapAvisoFromPhp({ id: 3, direcao_id: 2, titulo: 'Aviso', conteudo: 'Texto', prioridade: 'alta', estado: 'publicado', visibilidade: 'interno' }).visibilidade, 'interno');
+
+    const conselhos = [{ id: 1, codigo: 'CMAC', sigla: 'CMAC' }, { id: 2, codigo: 'CACC', sigla: 'CACC' }];
+    const consPayload = buildOcorrenciaConselhoPhpPayload(
+      { id: 'oc-001', codigo: 'OC-CMAC-001', tipoConselho: 'CMAC', assunto: 'PT elétrico', descricao: 'Alagamento', prioridade: 'Urgente', estado: 'Em_Intervencao', direcaoSigla: 'DMS', data: '02/09/2026' },
+      conselhos,
+      MOCK_CATALOGS
+    );
+    assert.equal(consPayload.conselho_id, 1);
+    assert.equal(consPayload.prioridade, 'critica');
+    assert.equal(consPayload.data_auscultacao, '2026-09-02');
+    assert.equal(mapOcorrenciaConselhoFromPhp({ id: 12, conselho_codigo: 'CMAC', titulo: 'PT elétrico', prioridade: 'critica', estado: 'em_intervencao' }).prioridade, 'Urgente');
+
+    const indPayload = buildIndicadorPhpPayload({ id: 'ind-alunos', label: 'Alunos Inscritos', valor: '1.250', unidade: 'alunos', tipo: 'publico' }, 1);
+    assert.equal(indPayload.valor_base, 1250);
+    assert.equal(mapIndicadorFromPhp({ chave: 'ind_alunos', rotulo: 'Alunos', valor_base: 1250, visibilidade: 'interno' }).tipo, 'interno');
+
+    const linkPayload = buildLinkServicoPhpPayload({ codigo: 'sepe', grupo: 'secretaria_geral', titulo: 'SEPE', urlDestino: 'https://sepe.gov.ao/', tipoCartao: 'link_externo', ordem: 2, ativo: true });
+    assert.equal(linkPayload.url_destino, 'https://sepe.gov.ao/');
+    assert.equal(mapLinkServicoFromPhp({ codigo: 'sepe', grupo: 'secretaria_geral', titulo: 'SEPE', url_destino: 'https://sepe.gov.ao/', ativo: 1 }).ativo, true);
+
+    const logMapped = mapAuditoriaLogFromPhp({ id: 55, utilizador_nome: 'Admin', acao: 'ACESSO_BLOQUEADO', modulo: 'auth', resumo: 'Tentativa inválida', ip_origem: '127.0.0.1', criado_em: '2026-09-05 14:22:00' });
+    assert.equal(logMapped.estado, 'Bloqueado');
+    assert.equal(logMapped.hora, '14:22');
+  });
+
+  it('preserves PHP thumbnail download URLs and rejects external stock photo hosts', () => {
+    assert.equal(
+      normalizePortalImageUrl('/api/v1/documentos/download.php?uuid=1234&inline=1&thumb=1'),
+      '/api/v1/documentos/download.php?uuid=1234&inline=1&thumb=1'
+    );
+    assert.equal(normalizePortalImageUrl('https://images.unsplash.com/photo-12345'), '');
+    assert.equal(normalizePortalImageUrl('https://images.pexels.com/photos/12345/pexels.jpeg'), '');
+    assert.equal(normalizePortalImageUrl('https://picsum.photos/800/600'), '');
   });
 });

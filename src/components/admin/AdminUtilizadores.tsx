@@ -6,18 +6,16 @@ import {
   Layers, Landmark, CheckCheck, RefreshCw, Sparkles, Save, Plus
 } from 'lucide-react';
 import { NivelAcesso, AmbitoTipo, PermissaoAcao, UserAccountStatus, UserAccountItem } from '../../types';
-import { 
-  getStoredUsers, 
+import {
+  getStoredUsers,
   saveStoredUsers,
-  createStoredUser, 
-  updateStoredUser, 
+  createStoredUser,
+  updateStoredUser,
   deleteStoredUser,
   getStoredInstituicoes,
-  deduplicateAndNormalizeUsers,
-  INITIAL_USERS 
+  deduplicateAndNormalizeUsers
 } from '../../data/municipalStore';
 import { apiCriarUtilizador, apiListarUtilizadores, apiEliminarUtilizador } from '../../services/apiConfig';
-import { fsSubscreverUtilizadores } from '../../services/firestoreService';
 import { apiData } from '../../services/apiData';
 import { usePagination } from '../../hooks/usePagination';
 import { PaginationControls } from '../common/PaginationControls';
@@ -54,76 +52,7 @@ export interface InstituicaoOption {
   direcaoId: string;
 }
 
-export const INSTITUICOES_BASE: InstituicaoOption[] = [
-  // 1. EDUCAÇÃO
-  { id: 'escola-itttic', nome: 'Instituto Técnico de Telecomunicações ITTTIC (Mulenvos)', categoria: 'Ensino Técnico', direcaoId: 'educacao' },
-  { id: 'escola-4002', nome: 'Complexo Escolar Nº 4002 (Cacuaco Sede)', categoria: 'Ensino Secundário', direcaoId: 'educacao' },
-  { id: 'escola-5012', nome: 'Complexo Escolar Nº 5012 (Kikolo)', categoria: 'Ensino Primário e Iº Ciclo', direcaoId: 'educacao' },
-  { id: 'escola-5001', nome: 'Escola Primária Nº 5001 (Ndala Muleba)', categoria: 'Ensino Primário', direcaoId: 'educacao' },
-  { id: 'escola-dombosco', nome: 'Instituto Politécnico Dom Bosco', categoria: 'Ensino Técnico-Profissional', direcaoId: 'educacao' },
-  { id: 'escola-impc', nome: 'Instituto Médio Politécnico de Cacuaco (IMPC)', categoria: 'Ensino Politécnico', direcaoId: 'educacao' },
-  { id: 'escola-liceu-4010', nome: 'Liceu de Cacuaco Nº 4010', categoria: 'Ensino Secundário Geral', direcaoId: 'educacao' },
-
-  // 2. SAÚDE
-  { id: 'hosp-geral', nome: 'Hospital Municipal de Cacuaco (Sede)', categoria: 'Hospital Municipal', direcaoId: 'saude' },
-  { id: 'cs-kicolo', nome: 'Centro de Saúde Materno-Infantil do Kikolo', categoria: 'Materno-Infantil', direcaoId: 'saude' },
-  { id: 'cs-mulenvos', nome: 'Centro de Saúde dos Mulenvos de Baixo', categoria: 'Centro de Saúde', direcaoId: 'saude' },
-  { id: 'cm-sequele', nome: 'Centro Médico da Cidade do Sequele', categoria: 'Centro Médico', direcaoId: 'saude' },
-  { id: 'ps-ceramica', nome: 'Posto de Saúde da Cerâmica', categoria: 'Posto de Saúde', direcaoId: 'saude' },
-  { id: 'ps-boa-esperanca', nome: 'Posto de Saúde Comunitário Boa Esperança', categoria: 'Posto de Saúde', direcaoId: 'saude' },
-
-  // 3. TRANSPORTES, TRÁFEGO E MOBILIDADE
-  { id: 'terminal-cacuaco', nome: 'Terminal Rodoviário Intermunicipal de Cacuaco', categoria: 'Terminal Rodoviário', direcaoId: 'transportes' },
-  { id: 'paragem-kikolo', nome: 'Paragem Central & Terminal de Táxis do Kikolo', categoria: 'Terminal de Táxis', direcaoId: 'transportes' },
-  { id: 'terminal-mulenvos', nome: 'Terminal de Autocarros dos Mulenvos de Baixo', categoria: 'Terminal de Passageiros', direcaoId: 'transportes' },
-  { id: 'brigada-regulacao-transito', nome: 'Centro Integrado de Gestão e Regulação de Tráfego', categoria: 'Regulação de Trânsito', direcaoId: 'transportes' },
-  { id: 'posto-vistoria-veiculos', nome: 'Posto Municipal de Vistoria de Táxis e Candongueiros', categoria: 'Vistoria e Licenciamento', direcaoId: 'transportes' },
-
-  // 4. PROMOÇÃO ECONÓMICA E DESENVOLVIMENTO
-  { id: 'mercado-kicolo', nome: 'Mercado Municipal do Kikolo (Feira Grande)', categoria: 'Mercado Municipal', direcaoId: 'promocao' },
-  { id: 'mercado-mulenvos', nome: 'Mercado Municipal dos Mulenvos', categoria: 'Mercado Municipal', direcaoId: 'promocao' },
-  { id: 'mercado-praia', nome: 'Mercado de Pescado da Praia de Cacuaco', categoria: 'Mercado Municipal', direcaoId: 'promocao' },
-  { id: 'mercado-sequele', nome: 'Mercado Municipal da Cidade do Sequele', categoria: 'Mercado Estruturado', direcaoId: 'promocao' },
-  { id: 'feira-bela-vista', nome: 'Feira Municipal de Produtos Nacionais da Bela Vista', categoria: 'Feira e Fomento', direcaoId: 'promocao' },
-  { id: 'balcao-empreendedor', nome: 'Balcão Municipal do Empreendedor e Cooperativas', categoria: 'Fomento Económico', direcaoId: 'promocao' },
-
-  // 5. FISCALIZAÇÃO E SEGURANÇA COMUNITÁRIA
-  { id: 'brigada-fiscal-sede', nome: 'Comando Central de Fiscalização Municipal (Sede)', categoria: 'Comando Geral', direcaoId: 'fiscalizacao' },
-  { id: 'posto-fiscal-kikolo', nome: 'Posto Integrado de Fiscalização e Posturas do Kikolo', categoria: 'Posto Setorial', direcaoId: 'fiscalizacao' },
-  { id: 'posto-fiscal-mulenvos', nome: 'Delegação Setorial de Fiscalização dos Mulenvos', categoria: 'Delegação Distrital', direcaoId: 'fiscalizacao' },
-  { id: 'brigada-fiscal-obras', nome: 'Equipa Especial de Fiscalização de Obras e Posturas Urbanas', categoria: 'Obras e Posturas', direcaoId: 'fiscalizacao' },
-
-  // 6. AGRICULTURA, PECUÁRIA E PESCAS
-  { id: 'coop-esperanca-mulenvos', nome: 'Cooperativa Agrícola "Esperança dos Mulenvos"', categoria: 'Cooperativa Agrícola', direcaoId: 'agricultura' },
-  { id: 'nucleo-pesca-artesanal', nome: 'Núcleo Central de Pescadores e Armadores de Cacuaco', categoria: 'Núcleo de Pesca', direcaoId: 'agricultura' },
-  { id: 'posto-extensao-rural-funda', nome: 'Posto Municipal de Extensão Agrária e Pecuária', categoria: 'Extensão Rural', direcaoId: 'agricultura' },
-  { id: 'associacao-horticolas-kikolo', nome: 'Associação de Apoio aos Horticultores do Kikolo', categoria: 'Fomento Agrário', direcaoId: 'agricultura' },
-
-  // 7. AÇÃO SOCIAL, CULTURA, TURISMO, JUVENTUDE E DESPORTOS
-  { id: 'casa-cultura-cacuaco', nome: 'Casa Municipal da Cultura de Cacuaco', categoria: 'Centro Cultural', direcaoId: 'social' },
-  { id: 'centro-turistico-marco', nome: 'Centro Interpretativo do Marco Histórico de Cacuaco', categoria: 'Património Histórico', direcaoId: 'social' },
-  { id: 'pavilhao-multiusos', nome: 'Complexo Polidesportivo Municipal de Cacuaco', categoria: 'Infraestrutura Desportiva', direcaoId: 'social' },
-  { id: 'centro-juventude-kikolo', nome: 'Centro Comunitário de Juventude e Ação Social do Kikolo', categoria: 'Juventude e Social', direcaoId: 'social' },
-
-  // 8. AMBIENTE, GESTÃO DE RESÍDUOS E SANEAMENTO
-  { id: 'estacao-triagem-residuos', nome: 'Estação de Triagem e Transferência de Resíduos Sede', categoria: 'Gestão de Resíduos', direcaoId: 'ambiente' },
-  { id: 'centro-saneamento-kikolo', nome: 'Centro Operacional de Limpeza Urbana e Drenagem do Kikolo', categoria: 'Saneamento Básico', direcaoId: 'ambiente' },
-  { id: 'brigada-verde-cacuaco', nome: 'Centro de Educação e Monitorização Ambiental de Cacuaco', categoria: 'Arborização e Ambiente', direcaoId: 'ambiente' },
-
-  // 9. INFRAESTRUTURAS, URBANISMO E HABITAÇÃO
-  { id: 'gabinete-tecnico-obras', nome: 'Gabinete Técnico de Obras e Empreitadas Municipais', categoria: 'Gabinete Técnico', direcaoId: 'obras' },
-  { id: 'estaleiro-manutencao-vias', nome: 'Estaleiro Municipal de Conservação de Vias e Valas', categoria: 'Estaleiro Operacional', direcaoId: 'obras' },
-  { id: 'delegacao-cadastro-terras', nome: 'Delegação Municipal de Planeamento e Cadastro Territorial', categoria: 'Ordenamento Urbano', direcaoId: 'obras' },
-
-  // 10. ENERGIA E ÁGUAS
-  { id: 'centro-distribuicao-epal', nome: 'Centro de Distribuição de Água de Cacuaco (EPAL)', categoria: 'Abastecimento de Água', direcaoId: 'energia' },
-  { id: 'subestacao-eletrica-ende', nome: 'Subestação de Distribuição Elétrica (ENDE Kikolo)', categoria: 'Rede Elétrica', direcaoId: 'energia' },
-  { id: 'posto-chafarizes-comunitarios', nome: 'Unidade Municipal de Monitorização de Chafarizes dos Mulenvos', categoria: 'Águas Comunitárias', direcaoId: 'energia' },
-
-  // 11. COMUNICAÇÃO SOCIAL E IMPRENSA
-  { id: 'redacao-portal-municipal', nome: 'Redação Central do Portal Municipal e Assessoria de Imprensa', categoria: 'Imprensa e Redação', direcaoId: 'comunicacao' },
-  { id: 'estudio-multimedia-cacuaco', nome: 'Estúdio de Comunicação Multimédia e Transmissões Oficiais', categoria: 'Multimédia Oficial', direcaoId: 'comunicacao' }
-];
+export const INSTITUICOES_BASE: InstituicaoOption[] = [];
 
 export const getTodasInstituicoesOptions = (): InstituicaoOption[] => {
   const dynamicInsts = getStoredInstituicoes();
@@ -196,8 +125,8 @@ export const AdminUtilizadores: React.FC<AdminUtilizadoresProps> = ({
   onLogout
 }) => {
   const normalizedRole = String(currentUserRole || '').toLowerCase();
-  const isAdmin = normalizedRole === 'admin_geral' || normalizedRole === 'admin_auxiliar' || normalizedRole === 'admin' || normalizedRole === 'administrador' || normalizedRole === 'superadmin' || normalizedRole === 'admin_adjunto';
-  const isAdjunto = normalizedRole === 'admin_auxiliar' || normalizedRole === 'admin_adjunto';
+  const isAdmin = normalizedRole === 'admin_geral' || normalizedRole === 'admin_auxiliar' || normalizedRole === 'admin_tecnico' || normalizedRole === 'admin' || normalizedRole === 'administrador' || normalizedRole === 'superadmin' || normalizedRole === 'admin_adjunto';
+  const isAdjunto = normalizedRole === 'admin_auxiliar' || normalizedRole === 'admin_tecnico' || normalizedRole === 'admin_adjunto';
   const isGeral = normalizedRole === 'admin_geral' || normalizedRole === 'admin' || normalizedRole === 'administrador';
   // O Admin Técnico (admin_auxiliar) é o responsável por criar, editar, retificar e eliminar contas.
   // O Administrador (admin_geral) tem visão de acompanhamento de todo o município (sem alterar).
@@ -218,7 +147,7 @@ export const AdminUtilizadores: React.FC<AdminUtilizadoresProps> = ({
             id: u.id || localItem?.id || (idx + 1),
             nome: u.nome || u.name || localItem?.nome || 'Utilizador',
             email: cleanEmail,
-            senha: u.senha || localItem?.senha || 'admin',
+            senha: u.senha || localItem?.senha || '',
             cargo: u.cargo || localItem?.cargo || 'Funcionário Municipal',
             nivel: (u.nivel_acesso || u.nivel || localItem?.nivel || 'operador') as any,
             ambitoTipo: (u.ambito_tipo || u.ambitoTipo || localItem?.ambitoTipo || 'municipio') as any,
@@ -243,13 +172,6 @@ export const AdminUtilizadores: React.FC<AdminUtilizadoresProps> = ({
           }
         });
 
-        // Garantir que as contas de liderança executiva apareçam sempre
-        const hasAdminGeral = mapped.some(u => u.nivel === 'admin_geral' || (u.email && u.email.toLowerCase().includes('admin.geral')));
-        const hasAdminAdjunto = mapped.some(u => u.nivel === 'admin_auxiliar' || (u.email && u.email.toLowerCase().includes('admin.adjunto')));
-
-        if (!hasAdminGeral) mapped.unshift(INITIAL_USERS[0]);
-        if (!hasAdminAdjunto) mapped.push(INITIAL_USERS[1]);
-
         setUtilizadores(deduplicateAndNormalizeUsers(mapped));
         return;
       }
@@ -262,53 +184,11 @@ export const AdminUtilizadores: React.FC<AdminUtilizadoresProps> = ({
   useEffect(() => {
     loadUtilizadores();
 
-    // Subscrição em Tempo Real direta ao Cloud Firestore para Utilizadores (Contas)
-    const unsub = fsSubscreverUtilizadores((res) => {
-      if (Array.isArray(res) && res.length > 0) {
-        const localUsers = getStoredUsers();
-        const localMap = new Map(localUsers.map(u => [(u.email || '').toLowerCase().trim(), u]));
-        const mapped: UserAccountItem[] = res.map((u: any, idx: number) => {
-          const cleanEmail = (u.email || '').toLowerCase().trim();
-          const localItem = localMap.get(cleanEmail);
-          return {
-            id: u.id || localItem?.id || (idx + 1),
-            nome: u.nome || u.name || localItem?.nome || 'Utilizador',
-            email: cleanEmail,
-            senha: u.senha || localItem?.senha || 'admin',
-            cargo: u.cargo || localItem?.cargo || 'Funcionário Municipal',
-            nivel: (u.nivel_acesso || u.nivel || localItem?.nivel || 'operador') as any,
-            ambitoTipo: (u.ambito_tipo || u.ambitoTipo || localItem?.ambitoTipo || 'municipio') as any,
-            direcaoId: u.direcao_id || u.direcaoId || localItem?.direcaoId,
-            direcaoNome: u.direcaoNome || localItem?.direcaoNome,
-            areaSetorial: u.areaSetorial || localItem?.areaSetorial,
-            instituicoesIds: u.instituicoes_ids || u.instituicoesIds || localItem?.instituicoesIds,
-            instituicaoDesignada: u.instituicaoDesignada || localItem?.instituicaoDesignada,
-            permissoes: Array.isArray(u.permissoes) ? u.permissoes : (localItem?.permissoes || ['visualizar']),
-            modulosAutorizados: u.modulosAutorizados || localItem?.modulosAutorizados || ['todas'],
-            status: (u.status || localItem?.status || 'Ativa') as any,
-            ultimoAcesso: u.ultimo_acesso || u.ultimoAcesso || localItem?.ultimoAcesso || 'Ativo agora',
-            foto: u.foto || localItem?.foto
-          };
-        });
-
-        const hasAdminGeral = mapped.some(u => u.nivel === 'admin_geral' || (u.email && u.email.toLowerCase().includes('admin.geral')));
-        const hasAdminAdjunto = mapped.some(u => u.nivel === 'admin_auxiliar' || (u.email && u.email.toLowerCase().includes('admin.adjunto')));
-
-        if (!hasAdminGeral) mapped.unshift(INITIAL_USERS[0]);
-        if (!hasAdminAdjunto) mapped.push(INITIAL_USERS[1]);
-
-        const normalized = deduplicateAndNormalizeUsers(mapped);
-        setUtilizadores(normalized);
-        saveStoredUsers(normalized);
-      }
-    });
-
     const handleUsersChanged = () => {
       loadUtilizadores();
     };
     window.addEventListener('municipal_users_changed', handleUsersChanged);
     return () => {
-      unsub();
       window.removeEventListener('municipal_users_changed', handleUsersChanged);
     };
   }, []);
@@ -353,12 +233,12 @@ export const AdminUtilizadores: React.FC<AdminUtilizadoresProps> = ({
   }>({
     nome: '',
     email: '',
-    senha: 'admin',
+    senha: '',
     cargo: 'Técnico Administrativo',
     nivel: 'gestor_direcao',
     ambitoTipo: 'direcao',
     direcaoId: 'educacao',
-    instituicoesIds: ['escola-4002'],
+    instituicoesIds: [],
     permissoes: ['visualizar', 'criar', 'editar', 'aprovar']
   });
 
@@ -527,23 +407,20 @@ export const AdminUtilizadores: React.FC<AdminUtilizadoresProps> = ({
     });
   };
 
-  // Adicionar instituição personalizada que não conste na lista padrão
+  // Adicionar instituição personalizada que não conste na lista padrão (bloqueado para coordenadores)
   const handleAddCustomInst = () => {
     const trimmed = customInstInput.trim();
     if (!trimmed) return;
     const isCoordenadorPerfil = formData.nivel === 'coordenador_instituicao' || formData.ambitoTipo === 'instituicao';
     if (isCoordenadorPerfil) {
+      onShowFeedback('Cadastre primeiro a escola ou unidade no módulo de Instituições para poder vinculá-la a um coordenador.');
+      return;
+    }
+    if (!formData.instituicoesIds.includes(trimmed)) {
       setFormData(prev => ({
         ...prev,
-        instituicoesIds: [trimmed]
+        instituicoesIds: [...prev.instituicoesIds, trimmed]
       }));
-    } else {
-      if (!formData.instituicoesIds.includes(trimmed)) {
-        setFormData(prev => ({
-          ...prev,
-          instituicoesIds: [...prev.instituicoesIds, trimmed]
-        }));
-      }
     }
     setCustomInstInput('');
   };
@@ -594,18 +471,24 @@ export const AdminUtilizadores: React.FC<AdminUtilizadoresProps> = ({
 
     if (isCoordenadorCriar) {
       if (!formData.instituicoesIds || formData.instituicoesIds.length === 0) {
-        alert('AÇÃO BLOQUEADA: É obrigatório selecionar uma instituição para o Coordenador de Instituição.');
+        onShowFeedback('AÇÃO BLOQUEADA: Não é possível criar um Coordenador de Instituição sem selecionar uma escola ou instituição real.');
         return;
       }
       if (formData.instituicoesIds.length > 1) {
-        alert('AÇÃO BLOQUEADA: Regra Institucional Municipal:\nO Coordenador de Instituição (Coordenador, Gestor e Operador - Tudo em Um) é responsável por UMA ÚNICA instituição e não mais.');
+        onShowFeedback('AÇÃO BLOQUEADA: O Coordenador de Instituição é responsável por UMA ÚNICA instituição.');
         return;
       }
-      const titularAtual = getGestorInstituicaoTitular(formData.instituicoesIds[0]);
+      const selectedInstId = String(formData.instituicoesIds[0]).trim();
+      const allInstOpts = getTodasInstituicoesOptions();
+      if (!allInstOpts.some(opt => String(opt.id) === selectedInstId)) {
+        onShowFeedback('AÇÃO BLOQUEADA: A instituição selecionada não existe no cadastro oficial. Cadastre primeiro a escola/unidade antes de criar o coordenador.');
+        return;
+      }
+      const titularAtual = getGestorInstituicaoTitular(selectedInstId);
       if (titularAtual) {
-        const instObj = INSTITUICOES_BASE.find(i => i.id === formData.instituicoesIds[0]);
-        const instNome = instObj?.nome || formData.instituicoesIds[0];
-        alert(`AÇÃO BLOQUEADA: A instituição "${instNome}" já possui um Coordenador Responsável nomeado (${titularAtual.nome} - ${titularAtual.email}). Cada instituição só pode ter 1 titular.`);
+        const instObj = allInstOpts.find(i => String(i.id) === selectedInstId);
+        const instNome = instObj?.nome || selectedInstId;
+        onShowFeedback(`AÇÃO BLOQUEADA: A instituição "${instNome}" já possui um Coordenador Responsável nomeado (${titularAtual.nome}).`);
         return;
       }
     }
@@ -663,7 +546,7 @@ export const AdminUtilizadores: React.FC<AdminUtilizadoresProps> = ({
       nivel: u.nivel,
       ambitoTipo: u.ambitoTipo || (u.instituicaoDesignada ? 'instituicao' : u.areaSetorial ? 'direcao' : 'municipio'),
       direcaoId: u.direcaoId || (u.areaSetorial ? u.areaSetorial.toLowerCase() : 'educacao'),
-      instituicoesIds: u.instituicoesIds && u.instituicoesIds.length > 0 ? (u.ambitoTipo === 'instituicao' || u.nivel === 'coordenador_instituicao' ? [u.instituicoesIds[0]] : u.instituicoesIds) : (u.instituicaoDesignada ? [u.instituicaoDesignada] : ['escola-4002']),
+      instituicoesIds: u.instituicoesIds && u.instituicoesIds.length > 0 ? (u.ambitoTipo === 'instituicao' || u.nivel === 'coordenador_instituicao' ? [u.instituicoesIds[0]] : u.instituicoesIds) : (u.instituicaoDesignada ? [u.instituicaoDesignada] : []),
       permissoes: u.permissoes && Array.isArray(u.permissoes) && u.permissoes.length > 0 && typeof u.permissoes[0] === 'string' && ['visualizar', 'criar', 'editar', 'eliminar', 'aprovar', 'administrar'].includes(u.permissoes[0]) 
         ? (u.permissoes as PermissaoAcao[]) 
         : ['visualizar', 'criar', 'editar']
@@ -710,18 +593,24 @@ export const AdminUtilizadores: React.FC<AdminUtilizadoresProps> = ({
 
     if (isCoordenadorEditar) {
       if (!formData.instituicoesIds || formData.instituicoesIds.length === 0) {
-        alert('AÇÃO BLOQUEADA: É obrigatório selecionar uma instituição para o Coordenador de Instituição.');
+        onShowFeedback('AÇÃO BLOQUEADA: É obrigatório vincular uma escola ou instituição real ao Coordenador de Instituição.');
         return;
       }
       if (formData.instituicoesIds.length > 1) {
-        alert('AÇÃO BLOQUEADA: Regra Institucional Municipal:\nO Coordenador de Instituição (Coordenador, Gestor e Operador - Tudo em Um) é responsável por UMA ÚNICA instituição e não mais.');
+        onShowFeedback('AÇÃO BLOQUEADA: O Coordenador de Instituição é responsável por UMA ÚNICA instituição.');
         return;
       }
-      const titularAtual = getGestorInstituicaoTitular(formData.instituicoesIds[0], editingUser.id);
+      const selectedInstId = String(formData.instituicoesIds[0]).trim();
+      const allInstOpts = getTodasInstituicoesOptions();
+      if (!allInstOpts.some(opt => String(opt.id) === selectedInstId)) {
+        onShowFeedback('AÇÃO BLOQUEADA: A instituição selecionada não existe no cadastro oficial. Cadastre primeiro a escola/unidade antes de guardar.');
+        return;
+      }
+      const titularAtual = getGestorInstituicaoTitular(selectedInstId, editingUser.id);
       if (titularAtual) {
-        const instObj = INSTITUICOES_BASE.find(i => i.id === formData.instituicoesIds[0]);
-        const instNome = instObj?.nome || formData.instituicoesIds[0];
-        alert(`AÇÃO BLOQUEADA: A instituição "${instNome}" já possui um Coordenador Responsável nomeado (${titularAtual.nome} - ${titularAtual.email}). Cada instituição só pode ter 1 titular.`);
+        const instObj = allInstOpts.find(i => String(i.id) === selectedInstId);
+        const instNome = instObj?.nome || selectedInstId;
+        onShowFeedback(`AÇÃO BLOQUEADA: A instituição "${instNome}" já possui um Coordenador Responsável nomeado (${titularAtual.nome}).`);
         return;
       }
     }
@@ -744,8 +633,21 @@ export const AdminUtilizadores: React.FC<AdminUtilizadoresProps> = ({
   };
 
 
+  const isCoordenadorSemInstituicao = (u: UserAccountItem): boolean => {
+    const isCoord = u.nivel === 'coordenador_instituicao' || u.ambitoTipo === 'instituicao';
+    if (!isCoord) return false;
+    const hasIds = Array.isArray(u.instituicoesIds) && u.instituicoesIds.some(id => String(id || '').trim() !== '');
+    const hasDesignada = Boolean(u.instituicaoDesignada && String(u.instituicaoDesignada).trim() !== '');
+    return !hasIds && !hasDesignada;
+  };
+
   // Aprovar Conta Pendente
   const handleAprovarConta = async (id: number | string, nome: string) => {
+    const targetUser = utilizadores.find(u => String(u.id) === String(id));
+    if (targetUser && isCoordenadorSemInstituicao(targetUser)) {
+      onShowFeedback(`AÇÃO BLOQUEADA: "${nome}" não possui escola/instituição atribuída. Edite a conta e vincule uma instituição real antes de aprovar.`);
+      return;
+    }
     await apiData.updateUser(id, { status: 'Ativa', ultimoAcesso: 'Aprovada hoje' });
     onShowFeedback(`Conta de "${nome}" foi APROVADA e ativada.`);
   };
@@ -756,12 +658,12 @@ export const AdminUtilizadores: React.FC<AdminUtilizadoresProps> = ({
     if (!targetUser) return;
 
     if (targetUser.nivel === 'admin_geral') {
-      alert('AÇÃO BLOQUEADA: Não é permitido desativar ou bloquear a conta do Administrador Geral!');
+      onShowFeedback('AÇÃO BLOQUEADA: Não é permitido desativar ou bloquear a conta do Administrador Geral.');
       return;
     }
 
     if (!isAdmin) {
-      alert('AÇÃO BLOQUEADA: Apenas Administradores têm permissão para alterar o estado das contas.');
+      onShowFeedback('AÇÃO BLOQUEADA: Apenas Administradores têm permissão para alterar o estado das contas.');
       return;
     }
 
@@ -769,6 +671,11 @@ export const AdminUtilizadores: React.FC<AdminUtilizadoresProps> = ({
     if (currentStatus === 'Ativa') novoStatus = 'Bloqueada';
     else if (currentStatus === 'Bloqueada') novoStatus = 'Desativada';
     else novoStatus = 'Ativa';
+
+    if (novoStatus === 'Ativa' && isCoordenadorSemInstituicao(targetUser)) {
+      onShowFeedback(`AÇÃO BLOQUEADA: "${targetUser.nome}" não possui escola/instituição atribuída. Vincule uma instituição real antes de ativar.`);
+      return;
+    }
 
     await apiData.updateUser(id, { status: novoStatus });
     onShowFeedback(`Estado da conta de ${targetUser.nome} alterado para "${novoStatus}".`);
@@ -929,8 +836,14 @@ export const AdminUtilizadores: React.FC<AdminUtilizadoresProps> = ({
                     </div>
                   </div>
 
-                  {/* Apenas o Administrador Geral pode aprovar, e NUNCA a sua própria conta */}
-                  {isGeral && !isPendSelf && (
+                  {/* Apenas o Administrador Geral pode aprovar, nunca a própria conta nem coordenador sem instituição */}
+                  {isGeral && !isPendSelf && isCoordenadorSemInstituicao(pend) && (
+                    <span className="text-[10px] font-semibold text-amber-800 bg-amber-100 border border-amber-300 px-2.5 py-1 rounded-lg shrink-0">
+                      Sem instituição — vincule antes de aprovar
+                    </span>
+                  )}
+
+                  {isGeral && !isPendSelf && !isCoordenadorSemInstituicao(pend) && (
                     <button
                       onClick={() => handleAprovarConta(pend.id, pend.nome)}
                       className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs flex items-center gap-1 shadow-xs cursor-pointer shrink-0"
@@ -983,10 +896,10 @@ export const AdminUtilizadores: React.FC<AdminUtilizadoresProps> = ({
                   senha: '',
                   cargo: '',
                   nivel: 'coordenador_instituicao',
-                  ambitoTipo: 'direcao',
+                  ambitoTipo: 'instituicao',
                   direcaoId: 'educacao',
                   instituicoesIds: [],
-                  permissoes: ['visualizar', 'criar', 'editar']
+                  permissoes: ['visualizar', 'editar']
                 });
                 setShowNovoModal(true);
               }}
@@ -1426,28 +1339,12 @@ export const AdminUtilizadores: React.FC<AdminUtilizadoresProps> = ({
                         );
                       })()}
 
-                      {/* Opção para Adicionar Instituição Personalizada / Específica */}
-                      <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={customInstInput}
-                          onChange={(e) => setCustomInstInput(e.target.value)}
-                          placeholder="Ou digite o nome de outra instituição / posto / terminal..."
-                          className="flex-1 text-xs px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-blue-600 focus:bg-white"
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handleAddCustomInst();
-                            }
-                          }}
-                        />
-                        <button
-                          type="button"
-                          onClick={handleAddCustomInst}
-                          className="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-lg text-xs font-bold transition-colors cursor-pointer shrink-0 flex items-center gap-1"
-                        >
-                          <Plus className="w-3.5 h-3.5" /> Adicionar
-                        </button>
+                      {/* Aviso de integridade: coordenador depende obrigatoriamente de uma instituição real cadastrada */}
+                      <div className="pt-2 border-t border-slate-100 text-[11px] text-amber-800 bg-amber-50/70 border border-amber-200 rounded-lg px-3 py-2 flex items-start gap-2">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                        <span>
+                          Não encontrou a escola ou unidade acima? Cadastre-a primeiro no módulo de <strong>Instituições</strong> — não é permitido criar um coordenador sem uma instituição real na base de dados.
+                        </span>
                       </div>
                     </div>
                   )}

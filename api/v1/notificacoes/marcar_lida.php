@@ -62,7 +62,14 @@ try {
         sendJsonResponse(false, 'Sem autorização para atualizar esta notificação.', null, 403);
     }
 
-    if ((int)$notif['lida'] === 0) {
+    $isBroadcast = ($nUid === null);
+    if ($isBroadcast && tableExistsSafe($db, 'notificacao_leituras')) {
+        $insL = $db->prepare(
+            'INSERT IGNORE INTO notificacao_leituras (notificacao_id, utilizador_id, lida_em)
+             VALUES (:nid, :uid, :agora)'
+        );
+        $insL->execute([':nid' => $id, ':uid' => (int)$user['id'], ':agora' => $agora]);
+    } elseif ((int)$notif['lida'] === 0) {
         $stmtUpd = $db->prepare('UPDATE notificacoes SET lida = 1, lida_em = :agora WHERE id = :id');
         $stmtUpd->execute([':agora' => $agora, ':id' => $id]);
     }

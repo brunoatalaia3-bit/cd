@@ -31,8 +31,8 @@ import {
   getStoredComunicadosInstitucionais, 
   saveStoredComunicadosInstitucionais,
   addComunicadoInstitucional,
-  sincronizarProtocolosComFirestore,
-  sincronizarComunicadosComFirestore,
+  sincronizarProtocolosComMySQL,
+  sincronizarComunicadosComMySQL,
   markAllSmsAsRead,
   logAuditEvent,
   addNotification
@@ -56,9 +56,7 @@ import {
 } from '../../utils/pdfDocumentGenerator';
 import { resolverDataUrlDocumento } from '../../utils/attachmentStorage';
 import { ComunicadoInstitucional } from '../../types';
-import { collection, onSnapshot } from 'firebase/firestore';
-import { db } from '../../firebase/config';
-import { isPhpModuleEnabled } from '../../services/phpApiClient';
+// Persistência exclusiva via PHP/MySQL (/api/v1/protocolos/* e /api/v1/comunicados/*)
 import { apiEditarProtocolo, apiReencaminharProtocoloTransacional } from '../../services/apiConfig';
 import { deduplicateProtocols, sortByArrivalOrder, normalizeProtocolCode, getProtocolDeduplicationKey } from '../../utils/protocolDeduplication';
 import { usePagination } from '../../hooks/usePagination';
@@ -75,6 +73,7 @@ interface AdminAtendenteBalcaoProps {
   direcaoNome?: string;
   ambitoTipo?: string;
   onShowFeedback?: (msg: string) => void;
+  controlledCategoria?: CategoriaDocumento;
 }
 
 // Categorias orgânicas solicitadas pelo município
@@ -126,15 +125,18 @@ export const AdminAtendenteBalcao: React.FC<AdminAtendenteBalcaoProps> = ({
   direcaoId,
   direcaoNome,
   ambitoTipo,
-  onShowFeedback
+  onShowFeedback,
+  controlledCategoria
 }) => {
-  // Divisão orgânica solicitada:
-  // 1. Todos
-  // 2. SMS das Direcções
-  // 3. Órgão
-  // 4. Contactos
-  // 5. Conselhos
-  const [categoriaAtiva, setCategoriaAtiva] = useState<CategoriaDocumento>('todos');
+  const [internalCategoriaAtiva, setInternalCategoriaAtiva] = useState<CategoriaDocumento>(controlledCategoria || 'todos');
+  const categoriaAtiva = controlledCategoria ?? internalCategoriaAtiva;
+  const setCategoriaAtiva = (next: CategoriaDocumento) => setInternalCategoriaAtiva(next);
+
+  useEffect(() => {
+    if (controlledCategoria) {
+      setInternalCategoriaAtiva(controlledCategoria);
+    }
+  }, [controlledCategoria]);
 
   // Estado de Pesquisa e Filtro de Estado
   const [searchTerm, setSearchTerm] = useState('');
@@ -172,58 +174,13 @@ export const AdminAtendenteBalcao: React.FC<AdminAtendenteBalcaoProps> = ({
 
   const isSectoral = Boolean(direcaoId && direcaoId !== 'geral' && direcaoId !== 'todos');
 
-  // Carregamento e sincronização em tempo real com Firestore
+  // Carregamento e sincronização exclusiva via API PHP/MySQL
   useEffect(() => {
     setProtocolos(getStoredProtocols());
     setComunicados(getStoredComunicadosInstitucionais());
 
-    let unsubProt = () => {};
-    let unsubCom = () => {};
-    if (!isPhpModuleEnabled('protocolos')) {
-      sincronizarProtocolosComFirestore().catch(() => {});
-
-      unsubProt = onSnapshot(collection(db, 'protocolos'), (snapshot) => {
-        if (snapshot.empty) {
-          setProtocolos([]);
-        } else {
-          const localMap = new Map(getStoredProtocols().map(lp => [getProtocolDeduplicationKey(lp), lp]));
-          const firestoreList = snapshot.docs.map(docSnap => {
-            const data = docSnap.data() as any;
-            const protCode = data.protocolo || docSnap.id;
-            const localMatch = localMap.get(getProtocolDeduplicationKey({ id: docSnap.id, protocolo: protCode }));
-            return {
-              ...localMatch,
-              ...data,
-              id: docSnap.id,
-              protocolo: protCode,
-              anexos: (Array.isArray(data.anexos) && data.anexos.length > 0) ? data.anexos : (localMatch?.anexos || []),
-              documentoAnexo: data.documentoAnexo || localMatch?.documentoAnexo,
-              fichaOficialPdf: data.fichaOficialPdf || localMatch?.fichaOficialPdf,
-              documentoPdf: data.documentoPdf || localMatch?.documentoPdf,
-              fotoUrl: data.fotoUrl || localMatch?.fotoUrl,
-              dadosCriacaoEntidade: data.dadosCriacaoEntidade || localMatch?.dadosCriacaoEntidade
-            } as CitizenProtocol;
-          });
-          setProtocolos(deduplicateProtocols(firestoreList));
-        }
-      }, (err) => {
-        console.warn('Escuta em tempo real de protocolos:', err);
-      });
-    }
-
-    if (!isPhpModuleEnabled('comunicados')) {
-      sincronizarComunicadosComFirestore().catch(() => {});
-      unsubCom = onSnapshot(collection(db, 'comunicados_institucionais'), (snapshot) => {
-        if (snapshot.empty) {
-          setComunicados([]);
-        } else {
-          const firestoreComs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as ComunicadoInstitucional[];
-          setComunicados(firestoreComs);
-        }
-      }, (err) => {
-        console.warn('Escuta em tempo real de comunicados:', err);
-      });
-    }
+    sincronizarProtocolosComMySQL().then((list) => setProtocolos(list)).catch(() => {});
+    sincronizarComunicadosComMySQL().then((list) => setComunicados(list)).catch(() => {});
 
     const handleLocalProtChange = () => setProtocolos(getStoredProtocols());
     const handleLocalComChange = () => setComunicados(getStoredComunicadosInstitucionais());
@@ -233,8 +190,6 @@ export const AdminAtendenteBalcao: React.FC<AdminAtendenteBalcaoProps> = ({
     window.addEventListener('cacuaco_comunicados_changed', handleLocalComChange);
 
     return () => {
-      unsubProt();
-      unsubCom();
       window.removeEventListener('municipal_protocols_changed', handleLocalProtChange);
       window.removeEventListener('municipal_protocolos_changed', handleLocalProtChange);
       window.removeEventListener('cacuaco_comunicados_changed', handleLocalComChange);
@@ -1112,7 +1067,7 @@ export const AdminAtendenteBalcao: React.FC<AdminAtendenteBalcaoProps> = ({
         titulo: 'FICHA OFICIAL DE ATENDIMENTO AO MUNÍCIPE',
         numeroProtocolo: item.numero,
         cidadaoNome: item.remetente || 'Munícipe / Solicitante',
-        cidadaoTelefone: '+244 923 000 000',
+        cidadaoTelefone: '',
         distrito: 'Cacuaco',
         bairro: 'Vila Sede',
         assunto: item.titulo,
@@ -1205,74 +1160,82 @@ export const AdminAtendenteBalcao: React.FC<AdminAtendenteBalcaoProps> = ({
         </div>
       </div>
 
-      {/* 2. AS 4 DIVISÕES NATURAIS E ORGÂNICAS (+ TODOS) - SEM EMOJIS, LIMPO E SIMPLES */}
+      {/* 2. FILTRO POR CATEGORIA (AUTÓNOMO) OU TÍTULO CONTEXTUAL (CONTROLADO PELO MENU LATERAL) */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
-        <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto py-0.5">
-          {/* TODOS */}
-          <button
-            type="button"
-            onClick={() => setCategoriaAtiva('todos')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-              categoriaAtiva === 'todos'
-                ? 'bg-[#1054A3] text-white shadow-xs font-bold'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            Todos ({counts.todos})
-          </button>
+        {!controlledCategoria ? (
+          <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto py-0.5">
+            <button
+              type="button"
+              onClick={() => setCategoriaAtiva('todos')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                categoriaAtiva === 'todos'
+                  ? 'bg-[#1054A3] text-white font-bold'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              }`}
+            >
+              Todos ({counts.todos})
+            </button>
 
-          {/* SMS DAS DIRECÇÕES */}
-          <button
-            type="button"
-            onClick={() => setCategoriaAtiva('sms_direccoes')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-              categoriaAtiva === 'sms_direccoes'
-                ? 'bg-[#1054A3] text-white shadow-xs font-bold'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            SMS das Direcções ({counts.sms_direccoes})
-          </button>
+            <button
+              type="button"
+              onClick={() => setCategoriaAtiva('sms_direccoes')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                categoriaAtiva === 'sms_direccoes'
+                  ? 'bg-[#1054A3] text-white font-bold'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              }`}
+            >
+              SMS das Direcções ({counts.sms_direccoes})
+            </button>
 
-          {/* ÓRGÃO */}
-          <button
-            type="button"
-            onClick={() => setCategoriaAtiva('orgao')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-              categoriaAtiva === 'orgao'
-                ? 'bg-[#1054A3] text-white shadow-xs font-bold'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            Órgão ({counts.orgao})
-          </button>
+            <button
+              type="button"
+              onClick={() => setCategoriaAtiva('orgao')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                categoriaAtiva === 'orgao'
+                  ? 'bg-[#1054A3] text-white font-bold'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              }`}
+            >
+              Órgão ({counts.orgao})
+            </button>
 
-          {/* CONTACTOS */}
-          <button
-            type="button"
-            onClick={() => setCategoriaAtiva('contactos')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-              categoriaAtiva === 'contactos'
-                ? 'bg-[#1054A3] text-white shadow-xs font-bold'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            Contactos ({counts.contactos})
-          </button>
+            <button
+              type="button"
+              onClick={() => setCategoriaAtiva('contactos')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                categoriaAtiva === 'contactos'
+                  ? 'bg-[#1054A3] text-white font-bold'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              }`}
+            >
+              Contactos ({counts.contactos})
+            </button>
 
-          {/* CONSELHOS */}
-          <button
-            type="button"
-            onClick={() => setCategoriaAtiva('conselhos')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-              categoriaAtiva === 'conselhos'
-                ? 'bg-[#1054A3] text-white shadow-xs font-bold'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            Conselhos ({counts.conselhos})
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => setCategoriaAtiva('conselhos')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                categoriaAtiva === 'conselhos'
+                  ? 'bg-[#1054A3] text-white font-bold'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              }`}
+            >
+              Conselhos ({counts.conselhos})
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 py-1">
+            <FileText className="w-4 h-4 text-[#1054A3] shrink-0" />
+            <span className="text-xs font-bold text-slate-900">
+              {categoriaAtiva === 'todos' && `Todos os Documentos (${counts.todos})`}
+              {categoriaAtiva === 'sms_direccoes' && `SMS das Direcções (${counts.sms_direccoes})`}
+              {categoriaAtiva === 'orgao' && `Órgãos & Direções (${counts.orgao})`}
+              {categoriaAtiva === 'contactos' && `Contactos de Munícipes (${counts.contactos})`}
+              {categoriaAtiva === 'conselhos' && `Conselhos & Sugestões (${counts.conselhos})`}
+            </span>
+          </div>
+        )}
 
         {/* Filtro simples de estado */}
         <div className="flex items-center gap-1 text-[11px] text-slate-500 self-end sm:self-auto shrink-0">

@@ -1,8 +1,14 @@
 <?php
 /**
- * MIDDLEWARE DE AUTENTICAÇÃO E RBAC NO SERVIDOR — API v1 (Cacuaco Digital)
- * Valida Bearer token contra hash SHA-256 em utilizador_sessoes e aplica teto máximo do perfil.
+ * MIDDLEWARE DE AUTENTICAÇÃO E RBAC NO SERVIDOR — API v1 (Cacuaco ITTTIC)
+ * Valida Bearer token ou cookie HttpOnly contra hash SHA-256 em utilizador_sessoes
+ * e aplica teto máximo do perfil, troca obrigatória de senha e âmbito territorial.
  */
+
+if (PHP_SAPI !== 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && realpath(__FILE__) === realpath((string)$_SERVER['SCRIPT_FILENAME'])) {
+    http_response_code(403);
+    exit('Acesso negado.');
+}
 
 require_once __DIR__ . '/db.php';
 
@@ -182,7 +188,9 @@ function authenticateRequest(bool $required = true): ?array
             u.nome_completo,
             u.nome_utilizador,
             u.email,
+            u.telefone,
             u.cargo,
+            u.foto_doc_id,
             u.ambito,
             u.direcao_id,
             u.departamento_id,
@@ -193,11 +201,16 @@ function authenticateRequest(bool $required = true): ?array
             p.codigo AS perfil_codigo,
             p.nome AS perfil_nome,
             p.nivel_hierarquia,
-            ica.instituicao_id AS coordenador_instituicao_ativa_id
+            ica.instituicao_id AS coordenador_instituicao_ativa_id,
+            i.id AS instituicao_valida_id,
+            df.uuid_publico AS foto_uuid,
+            df.url_externa_legada AS foto_legada
          FROM utilizador_sessoes s
          JOIN utilizadores u ON u.id = s.utilizador_id
          JOIN perfis_acesso p ON p.id = u.perfil_id
          LEFT JOIN instituicao_coordenador_ativo ica ON ica.utilizador_id = u.id
+         LEFT JOIN instituicoes i ON i.id = COALESCE(ica.instituicao_id, u.instituicao_id) AND i.eliminado_em IS NULL
+         LEFT JOIN documentos df ON df.id = u.foto_doc_id AND df.eliminado_em IS NULL
          WHERE s.token_hash = :th
            AND s.revogada_em IS NULL
            AND s.expira_em > UTC_TIMESTAMP()
@@ -219,9 +232,26 @@ function authenticateRequest(bool $required = true): ?array
         return null;
     }
 
+    if (($user['perfil_codigo'] === 'coordenador_instituicao' || $user['ambito'] === 'instituicao') && empty($user['instituicao_valida_id'])) {
+        revokeAllUserSessions($db, (int)$user['id']);
+        if ($cred['source'] === 'cookie') {
+            clearSessionCookies();
+        }
+        if ($required) {
+            sendJsonResponse(false, 'Sessão encerrada: esta conta de coordenador não está vinculada a uma instituição ativa.', null, 403);
+        }
+        return null;
+    }
+    unset($user['instituicao_valida_id']);
+
     $user['id'] = (int)$user['id'];
     $user['sessao_id'] = (int)$user['sessao_id'];
     $user['perfil_id'] = (int)$user['perfil_id'];
+    $user['foto_doc_id'] = $user['foto_doc_id'] !== null ? (int)$user['foto_doc_id'] : null;
+    $user['foto_url'] = !empty($user['foto_uuid'])
+        ? ('/api/v1/documentos/download.php?uuid=' . urlencode($user['foto_uuid']) . '&inline=1')
+        : ($user['foto_legada'] ?? '');
+    unset($user['foto_uuid'], $user['foto_legada']);
     $user['direcao_id'] = $user['direcao_id'] !== null ? (int)$user['direcao_id'] : null;
     $user['departamento_id'] = $user['departamento_id'] !== null ? (int)$user['departamento_id'] : null;
     $user['instituicao_id'] = $user['instituicao_id'] !== null ? (int)$user['instituicao_id'] : null;
@@ -233,7 +263,97 @@ function authenticateRequest(bool $required = true): ?array
     $user['token_hash'] = $tokenHash;
     $user['auth_source'] = $cred['source'];
 
+    // Bloqueia operações autenticadas até que a palavra-passe inicial seja alterada
+    if ($user['must_change_password'] && PHP_SAPI !== 'cli') {
+        $scriptName = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
+        $allowedWhilePending = ['alterar_senha.php', 'me.php', 'logout.php'];
+        if (!in_array($scriptName, $allowedWhilePending, true)) {
+            sendJsonResponse(false, 'Por segurança, altere a palavra-passe inicial antes de utilizar a plataforma.', ['code' => 'PASSWORD_CHANGE_REQUIRED', 'mustChangePassword' => true], 428);
+        }
+    }
+
     return $user;
+}
+
+function tableExistsSafe(PDO $db, string $tableName): bool
+{
+    static $cache = [];
+    if (array_key_exists($tableName, $cache)) {
+        return $cache[$tableName];
+    }
+    try {
+        $stmt = $db->prepare('SHOW TABLES LIKE :tbl');
+        $stmt->execute([':tbl' => $tableName]);
+        $cache[$tableName] = $stmt->fetchColumn() !== false;
+    } catch (Throwable $e) {
+        $cache[$tableName] = false;
+    }
+    return $cache[$tableName];
+}
+
+function buildLoginThrottleKey(string $email, string $ip): string
+{
+    return hash('sha256', strtolower(trim($email)) . '|' . trim($ip));
+}
+
+function isLoginRateLimited(PDO $db, string $email, string $ip, int $maxPerEmailIp = 5, int $maxPerIp = 20, int $windowMinutes = 15): bool
+{
+    if (!tableExistsSafe($db, 'login_tentativas')) {
+        return false;
+    }
+    $cutoff = gmdate('Y-m-d H:i:s', time() - ($windowMinutes * 60));
+    $key = buildLoginThrottleKey($email, $ip);
+
+    $stmtKey = $db->prepare(
+        'SELECT COUNT(*) FROM login_tentativas
+         WHERE chave_hash = :key AND sucesso = 0 AND criado_em >= :cutoff'
+    );
+    $stmtKey->execute([':key' => $key, ':cutoff' => $cutoff]);
+    if ((int)$stmtKey->fetchColumn() >= $maxPerEmailIp) {
+        return true;
+    }
+
+    $stmtIp = $db->prepare(
+        'SELECT COUNT(*) FROM login_tentativas
+         WHERE ip_origem = :ip AND sucesso = 0 AND criado_em >= :cutoff'
+    );
+    $stmtIp->execute([':ip' => substr($ip, 0, 45), ':cutoff' => $cutoff]);
+    return (int)$stmtIp->fetchColumn() >= $maxPerIp;
+}
+
+function recordLoginAttempt(PDO $db, string $email, string $ip, bool $success): void
+{
+    if (!tableExistsSafe($db, 'login_tentativas')) {
+        return;
+    }
+    try {
+        $stmt = $db->prepare(
+            'INSERT INTO login_tentativas (chave_hash, email, ip_origem, sucesso, criado_em)
+             VALUES (:key, :email, :ip, :ok, :agora)'
+        );
+        $stmt->execute([
+            ':key'   => buildLoginThrottleKey($email, $ip),
+            ':email' => substr(strtolower(trim($email)), 0, 191),
+            ':ip'    => substr(trim($ip), 0, 45),
+            ':ok'    => $success ? 1 : 0,
+            ':agora' => utcNow(),
+        ]);
+    } catch (Throwable $e) {
+        error_log('[API v1] Falha ao registar login_tentativas: ' . $e->getMessage());
+    }
+}
+
+function clearFailedLoginAttempts(PDO $db, string $email, string $ip): void
+{
+    if (!tableExistsSafe($db, 'login_tentativas')) {
+        return;
+    }
+    try {
+        $stmt = $db->prepare('DELETE FROM login_tentativas WHERE chave_hash = :key AND sucesso = 0');
+        $stmt->execute([':key' => buildLoginThrottleKey($email, $ip)]);
+    } catch (Throwable $e) {
+        error_log('[API v1] Falha ao limpar login_tentativas: ' . $e->getMessage());
+    }
 }
 
 function hasPermission(array $user, string $modulo, string $acao): bool

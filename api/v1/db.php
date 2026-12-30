@@ -1,8 +1,13 @@
 <?php
 /**
- * LIGAÇÃO PDO CENTRALIZADA E UTILITÁRIOS UNIFORMES — API v1 (Cacuaco Digital)
- * Sem driver simulado (ResilientMockPDO removido). Usa exclusivamente MySQL/MariaDB via PDO.
+ * LIGAÇÃO PDO CENTRALIZADA E UTILITÁRIOS UNIFORMES — API v1 (Cacuaco ITTTIC)
+ * Usa exclusivamente MySQL/MariaDB via PDO com prepared statements.
  */
+
+if (PHP_SAPI !== 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && realpath(__FILE__) === realpath((string)$_SERVER['SCRIPT_FILENAME'])) {
+    http_response_code(403);
+    exit('Acesso negado.');
+}
 
 require_once __DIR__ . '/config.php';
 

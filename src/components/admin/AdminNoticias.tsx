@@ -10,11 +10,8 @@ import {
 import { 
   getStoredNews, 
   saveNewsList, 
-  getStoredAlerts, 
-  saveAlertsList, 
   getAggregatedGallery,
   ExtendedNewsItem, 
-  ExtendedAlertItem, 
   MAX_SIMULTANEOUS_NEWS,
   getEditorialSettings,
   getStoredContentSMS,
@@ -23,7 +20,7 @@ import {
   EditorialSettings
 } from '../../data/municipalStore';
 import { uploadImagemOtimizada, sanitizarUrlImagem } from '../../utils/imageOptimizer';
-import { apiCriarNoticia, apiListarNoticias, apiUploadImagem, apiEliminarNoticia, USE_PHP_BACKEND } from '../../services/apiConfig';
+import { apiCriarNoticia, apiEditarNoticia, apiListarNoticias, apiUploadImagem, apiEliminarNoticia } from '../../services/apiConfig';
 import { ImageDropzoneUploader } from '../common/ImageDropzoneUploader';
 import { usePagination } from '../../hooks/usePagination';
 import { PaginationControls } from '../common/PaginationControls';
@@ -32,6 +29,7 @@ interface AdminNoticiasProps {
   onShowFeedback: (msg: string) => void;
   userRole?: string;
   onNavigateToTab?: (tab: string, subTab?: string) => void;
+  controlledSubTab?: 'noticias' | 'propostas_direcoes' | 'minhas_pautas';
   currentUser?: {
     id?: string;
     nome?: string;
@@ -47,94 +45,9 @@ interface AdminNoticiasProps {
 }
 
 // Catálogo de Fotografias Oficiais do Portal e Município de Cacuaco
-const INSTITUTIONAL_PORTAL_PHOTOS = [
-  {
-    id: 'site-photo-1',
-    titulo: 'Hospital Geral de Cacuaco Heróis de Kibando — Fachada & Bloco Central',
-    categoria: 'Saúde',
-    url: '/hospital_geral_cacuaco_1783077288761.jpg',
-    origem: 'Rede Hospitalar do Município'
-  },
-  {
-    id: 'site-photo-2',
-    titulo: 'Nova Infraestrutura Escolar Moderna de Cacuaco — Educação',
-    categoria: 'Educação',
-    url: '/escola_moderna_1783077275597.jpg',
-    origem: 'Direção Municipal da Educação'
-  },
-  {
-    id: 'site-photo-3',
-    titulo: 'Complexo Escolar Ndala Muleba — Salas Climatizadas',
-    categoria: 'Educação',
-    url: '/escola_ndala_muleba_1783077246437.jpg',
-    origem: 'Rede Escolar Cacuaco'
-  },
-  {
-    id: 'site-photo-4',
-    titulo: 'Visita de Trabalho e Inspeção às Instalações Escolares',
-    categoria: 'Educação',
-    url: '/escola_visita_1783077261303.jpg',
-    origem: 'Gabinete de Inspeção'
-  },
-  {
-    id: 'site-photo-5',
-    titulo: 'Administrador Municipal de Cacuaco — Fernando Francisco João',
-    categoria: 'Geral',
-    url: '/fernando_francisco_joao.jpg',
-    origem: 'Gabinete do Administrador'
-  },
-  {
-    id: 'site-photo-6',
-    titulo: 'Hospital Geral de Cacuaco Heróis de Kibando — Cuidados e Triagem',
-    categoria: 'Saúde',
-    url: '/hospital_geral_cacuaco_1783077288761.jpg',
-    origem: 'Direção Municipal da Saúde'
-  },
-  {
-    id: 'site-photo-7',
-    titulo: 'Estudantes e Ensino no Município de Cacuaco',
-    categoria: 'Educação',
-    url: '/escola_moderna_1783077275597.jpg',
-    origem: 'Rede de Ensino'
-  },
-  {
-    id: 'site-photo-8',
-    titulo: 'Edifício Administrativo Municipal de Cacuaco',
-    categoria: 'Ambiente',
-    url: '/IMG-20260703-WA0032.jpg',
-    origem: 'Sede Municipal'
-  },
-  {
-    id: 'site-photo-9',
-    titulo: 'Comércio, Feiras e Atendimento ao Munícipe',
-    categoria: 'Comércio',
-    url: '/cacuaco_sede_banner_1790785538665.jpg',
-    origem: 'Comércio & Licenciamento'
-  },
-  {
-    id: 'site-photo-10',
-    titulo: 'Infraestruturas e Serviços Comunitários de Cacuaco',
-    categoria: 'Infraestruturas',
-    url: '/IMG-20260703-WA0032.jpg',
-    origem: 'Direção de Infraestruturas'
-  },
-  {
-    id: 'site-photo-11',
-    titulo: 'Liderança e Sessão de Trabalho da Administração de Cacuaco',
-    categoria: 'Geral',
-    url: '/adm_cacuaco_wide_hero_1790785522710.jpg',
-    origem: 'Administração Municipal'
-  },
-  {
-    id: 'site-photo-12',
-    titulo: 'Sede e Distrito Central de Cacuaco',
-    categoria: 'Infraestruturas',
-    url: '/cacuaco_sede_banner_1790785538665.jpg',
-    origem: 'Distrito Sede'
-  }
-];
+const INSTITUTIONAL_PORTAL_PHOTOS: Array<{ id: string; titulo: string; categoria: string; url: string; origem: string }> = [];
 
-export const AdminNoticias: React.FC<AdminNoticiasProps> = ({ onShowFeedback, userRole = 'admin_plataforma', currentUser }) => {
+export const AdminNoticias: React.FC<AdminNoticiasProps> = ({ onShowFeedback, userRole = 'admin_plataforma', controlledSubTab, currentUser }) => {
   // Determinação de Permissões:
   // REGRA ESTRITA: Apenas o Administrador da Plataforma Digital (admin_plataforma) pode postar, publicar e eliminar notícias públicas no Portal.
   const isContentManager = userRole === 'admin_plataforma' ||
@@ -155,8 +68,18 @@ export const AdminNoticias: React.FC<AdminNoticiasProps> = ({ onShowFeedback, us
   const isVisualizador = userRole === 'visualizador';
   const canSupervise = isContentManager || isAdminSupervisor;
 
-  // Sub-abas do painel
-  const [subTab, setSubTab] = useState<'noticias' | 'propostas_direcoes' | 'urgencias' | 'minhas_pautas'>('noticias');
+  // Sub-abas do painel (controladas pelo menu lateral quando fornecidas)
+  const [internalSubTab, setInternalSubTab] = useState<'noticias' | 'propostas_direcoes' | 'minhas_pautas'>(
+    controlledSubTab || 'noticias'
+  );
+  const subTab = controlledSubTab ?? internalSubTab;
+  const setSubTab = (next: 'noticias' | 'propostas_direcoes' | 'minhas_pautas') => setInternalSubTab(next);
+
+  useEffect(() => {
+    if (controlledSubTab) {
+      setInternalSubTab(controlledSubTab);
+    }
+  }, [controlledSubTab]);
 
   // Estados de Notícias
   const [newsList, setNewsList] = useState<ExtendedNewsItem[]>([]);
@@ -167,7 +90,6 @@ export const AdminNoticias: React.FC<AdminNoticiasProps> = ({ onShowFeedback, us
 
   // Estados de Eliminação com Confirmação In-App
   const [newsToDelete, setNewsToDelete] = useState<ExtendedNewsItem | null>(null);
-  const [alertToDelete, setAlertToDelete] = useState<ExtendedAlertItem | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
   // Form Notícia / Pauta
@@ -175,7 +97,7 @@ export const AdminNoticias: React.FC<AdminNoticiasProps> = ({ onShowFeedback, us
   const [newsSummary, setNewsSummary] = useState('');
   const [newsContent, setNewsContent] = useState('');
   const [newsCategory, setNewsCategory] = useState('Educação');
-  const [newsImage, setNewsImage] = useState('/IMG-20260703-WA0032.webp');
+  const [newsImage, setNewsImage] = useState('');
   const [newsDurationHours, setNewsDurationHours] = useState<number>(168); // 7 Dias por defeito
   const [newsOrigemDirecaoId, setNewsOrigemDirecaoId] = useState(currentUser?.direcaoId || 'educacao');
   const [newsOrigemDirecaoNome, setNewsOrigemDirecaoNome] = useState(currentUser?.areaSetorial || 'Direção Municipal da Educação');
@@ -193,20 +115,12 @@ export const AdminNoticias: React.FC<AdminNoticiasProps> = ({ onShowFeedback, us
   const [showManualUrlInput, setShowManualUrlInput] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Estados de Urgências / Alertas
-  const [alertsList, setAlertsList] = useState<ExtendedAlertItem[]>([]);
-  const [showAlertModal, setShowAlertModal] = useState(false);
-  const [alertTitle, setAlertTitle] = useState('');
-  const [alertType, setAlertType] = useState<'info' | 'warning' | 'urgente'>('urgente');
-  const [alertContent, setAlertContent] = useState('');
-  const [alertDurationHours, setAlertDurationHours] = useState<number>(72); // 3 Dias por defeito
-
   const loadAll = async () => {
     try {
       const apiRes = await apiListarNoticias(1, 50);
       if (apiRes && apiRes.itens && Array.isArray(apiRes.itens) && apiRes.itens.length > 0) {
         const mapped: ExtendedNewsItem[] = apiRes.itens.map((n: any) => {
-          const img = sanitizarUrlImagem(n.imagem, '/IMG-20260703-WA0032.webp');
+          const img = sanitizarUrlImagem(n.imagem, '');
           return {
             id: String(n.id),
             title: n.titulo,
@@ -231,25 +145,22 @@ export const AdminNoticias: React.FC<AdminNoticiasProps> = ({ onShowFeedback, us
       const allNews = getStoredNews(true);
       setNewsList(allNews);
     }
-    setAlertsList(getStoredAlerts(true));
   };
 
   useEffect(() => {
     loadAll();
     window.addEventListener('municipal_news_changed', loadAll);
-    window.addEventListener('municipal_alerts_changed', loadAll);
     return () => {
       window.removeEventListener('municipal_news_changed', loadAll);
-      window.removeEventListener('municipal_alerts_changed', loadAll);
     };
   }, []);
 
   // Ajustar sub-aba padrão baseada no perfil
   useEffect(() => {
-    if (!canSupervise) {
-      setSubTab('minhas_pautas');
+    if (!controlledSubTab && !canSupervise) {
+      setInternalSubTab('minhas_pautas');
     }
-  }, [userRole, canSupervise]);
+  }, [userRole, canSupervise, controlledSubTab]);
 
   // Contagens
   const publishedNews = newsList.filter(n => n.status === 'Publicado' || n.status === 'Aprovada' || !n.status);
@@ -290,7 +201,7 @@ export const AdminNoticias: React.FC<AdminNoticiasProps> = ({ onShowFeedback, us
       ? currentUser.areaSetorial.replace('Direção Municipal de ', '').replace('Direção Municipal da ', '') 
       : (currentUser?.instituicaoDesignada ? 'Educação' : 'Geral');
     setNewsCategory(defaultCat);
-    setNewsImage('/escola_moderna_1783077275597.jpg');
+    setNewsImage('');
     setNewsDurationHours(168);
     setNewsOrigemDirecaoId(currentUser?.direcaoId || 'educacao');
     setNewsOrigemDirecaoNome(currentUser?.instituicaoDesignada || currentUser?.areaSetorial || 'Instituição Municipal de Cacuaco');
@@ -306,7 +217,7 @@ export const AdminNoticias: React.FC<AdminNoticiasProps> = ({ onShowFeedback, us
     setNewsSummary(item.summary);
     setNewsContent(item.content || item.summary);
     setNewsCategory(item.category);
-    setNewsImage(item.image || '/hospital_geral_cacuaco_1783077288761.jpg');
+    setNewsImage(item.image || '');
     setNewsDurationHours(item.displayDurationHours || 168);
     setNewsOrigemDirecaoId(item.origemDirecaoId || 'educacao');
     setNewsOrigemDirecaoNome(item.origemDirecaoNome || 'Direção Municipal da Educação');
@@ -516,17 +427,31 @@ export const AdminNoticias: React.FC<AdminNoticiasProps> = ({ onShowFeedback, us
 
     const res = saveNewsList(updatedList);
     if (res.success) {
-      apiCriarNoticia({
-        titulo: newsTitle.trim(),
-        resumo: newsSummary.trim(),
-        conteudo: newsContent.trim() || newsSummary.trim(),
-        categoria: newsCategory,
-        imagem: newsImage,
-        autor: currentUser?.nome || 'Gabinete de Comunicação Social',
-        destaque: targetStatus === 'Publicado'
-      }).then(() => {
-        loadAll();
-      }).catch(e => console.warn('Replicação de notícia no MySQL (/noticias/criar.php):', e.message));
+      const savePromise = editingNewsId
+        ? apiEditarNoticia({
+            id: editingNewsId,
+            titulo: newsTitle.trim(),
+            resumo: newsSummary.trim(),
+            conteudo: newsContent.trim() || newsSummary.trim(),
+            categoria: newsCategory,
+            imagem: newsImage,
+            destaque: targetStatus === 'Publicado'
+          })
+        : apiCriarNoticia({
+            titulo: newsTitle.trim(),
+            resumo: newsSummary.trim(),
+            conteudo: newsContent.trim() || newsSummary.trim(),
+            categoria: newsCategory,
+            imagem: newsImage,
+            autor: currentUser?.nome || 'Gabinete de Comunicação Social',
+            destaque: targetStatus === 'Publicado'
+          });
+
+      savePromise
+        .then(() => {
+          loadAll();
+        })
+        .catch(e => console.warn('Replicação de notícia no MySQL:', e.message));
 
       onShowFeedback(feedbackMsg);
       setNewsTitle('');
@@ -663,217 +588,113 @@ export const AdminNoticias: React.FC<AdminNoticiasProps> = ({ onShowFeedback, us
     }
   };
 
-  // Gestão de Alertas / Urgências
-  const handleCreateAlert = (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (!isContentManager) {
-      onShowFeedback('Ação Bloqueada: Apenas o Administrador da Plataforma Digital pode emitir alertas oficiais no Portal.');
-      return;
-    }
-
-    if (!alertTitle.trim() || !alertContent.trim()) {
-      alert('Por favor preencha o título e o conteúdo do alerta.');
-      return;
-    }
-
-    let expiresAt: string | undefined = undefined;
-    let durationLabel = 'Sem Limite (Permanente)';
-
-    if (alertDurationHours > 0) {
-      const expDate = new Date(Date.now() + alertDurationHours * 3600 * 1000);
-      expiresAt = expDate.toISOString();
-      if (alertDurationHours === 24) durationLabel = '24 Horas (1 Dia)';
-      else if (alertDurationHours === 48) durationLabel = '48 Horas (2 Dias)';
-      else if (alertDurationHours === 72) durationLabel = '3 Dias';
-      else if (alertDurationHours === 168) durationLabel = '7 Dias';
-    }
-
-    const newAlert: ExtendedAlertItem = {
-      id: 'alert-' + Date.now(),
-      title: alertTitle.trim(),
-      type: alertType,
-      date: new Date().toLocaleDateString('pt-PT', { day: '2-digit', month: 'long', year: 'numeric' }),
-      content: alertContent.trim(),
-      status: 'Ativo',
-      displayDurationHours: alertDurationHours,
-      expiresAt,
-      displayDurationLabel: durationLabel
-    };
-
-    saveAlertsList([newAlert, ...alertsList]);
-    onShowFeedback('Urgência / Alerta de Emergência publicado no topo do Portal Público!');
-    setAlertTitle('');
-    setAlertContent('');
-    setShowAlertModal(false);
-  };
-
-  const handleDeleteAlert = (id: string) => {
-    if (!isContentManager) {
-      onShowFeedback('Ação Bloqueada: Apenas o Administrador da Plataforma Digital pode remover alertas do Portal.');
-      return;
-    }
-
-    const alertItem = alertsList.find(a => a.id !== id);
-    const updated = alertsList.filter(a => a.id !== id);
-    setAlertsList(updated);
-    saveAlertsList(updated);
-    window.dispatchEvent(new Event('municipal_alerts_changed'));
-    onShowFeedback('Alerta de emergência removido pelo Administrador da Plataforma Digital.');
-  };
-
   return (
-    <div className="space-y-6 animate-in fade-in duration-200">
+    <div className="space-y-4 sm:space-y-5 animate-in fade-in duration-200 min-w-0">
       
-      {/* BANNER DE GOVERNANÇA EDITORIAL INSTITUCIONAL (REGRA EXPLICADA) */}
+      {/* BANNER SIMPLES DE GOVERNANÇA EDITORIAL (SEM GRADIENTE PESADO) */}
       {!isContentManagerOrAdmin && (
-        <div className="p-4 bg-gradient-to-r from-blue-50 via-sky-50 to-indigo-50 border border-blue-200 rounded-2xl flex flex-col sm:flex-row items-start gap-3.5 shadow-xs">
-          <div className="p-2 bg-[#1054A3] text-white rounded-xl shrink-0 mt-0.5 shadow-xs">
-            <Building2 className="w-5 h-5" />
-          </div>
-          <div className="text-xs space-y-1 text-slate-800">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-extrabold text-[#1054A3] uppercase tracking-wide">
-                Regra Editorial & Comunicação Institucional
-              </span>
-              <span className="bg-blue-100 text-[#1054A3] font-bold px-2 py-0.5 rounded text-[10px]">
-                Operador / Direção → Administrador da Plataforma Digital
-              </span>
-            </div>
-            <p className="text-slate-600 leading-relaxed font-medium">
-              No caso do <strong>Operador</strong> e <strong>Gestor de Direção</strong>, as publicações de conteúdo (Notícias, Eventos, Fotos da Galeria) <strong>NÃO carecem de aprovação do Gestor de Instituição ou Diretor de Escola</strong>. Ao registar uma pauta ou notícia, ela é <strong>automaticamente encaminhada ao Administrador da Plataforma Digital</strong>, responsável pela validação editorial e publicação oficial no Portal do Munícipe.
+        <div className="p-4 bg-white border border-slate-200 rounded-xl flex items-start gap-3">
+          <Building2 className="w-4 h-4 text-[#1054A3] shrink-0 mt-0.5" />
+          <div className="text-xs space-y-1 text-slate-600 min-w-0">
+            <p className="font-semibold text-slate-900">
+              Submissão de Pautas & Notícias Setoriais
+            </p>
+            <p className="leading-relaxed">
+              As pautas submetidas pela sua Direção seguem automaticamente para a validação editorial do Administrador da Plataforma Digital.
             </p>
           </div>
         </div>
       )}
 
-      {/* CABEÇALHO DO MÓDULO COM ABAS ESTATÍSTICAS */}
-      <div className="bg-white p-5 border border-slate-200 rounded-2xl shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <Newspaper className="w-5 h-5 text-[#1054A3]" />
-              <h3 className="text-base font-extrabold text-[#1054A3] uppercase tracking-wide">
-                {isContentManagerOrAdmin ? 'Redação, Gestão Editorial & Imprensa Municipal' : 'Pautas & Comunicação com o Administrador da Plataforma Digital'}
-              </h3>
-            </div>
-            <p className="text-xs text-slate-500 mt-1">
+      {/* CABEÇALHO LIMPO DO MÓDULO */}
+      <div className="bg-white p-4 sm:p-5 border border-slate-200 rounded-xl shadow-xs space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight">
               {isContentManagerOrAdmin
-                ? 'Validação de pautas recebidas das Direções Municipais, publicação de notícias no portal público e emissão de alertas.'
-                : 'Encaminhe notícias, notas de imprensa e fotografias da sua Direção Municipal diretamente ao Administrador da Plataforma Digital.'}
+                ? (subTab === 'propostas_direcoes' ? 'Propostas das Direções Municipais' : 'Notícias & Comunicados do Portal')
+                : (subTab === 'minhas_pautas' ? 'Minhas Pautas Encaminhadas' : 'Notícias no Portal Público')}
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+              {isContentManagerOrAdmin
+                ? 'Gestão editorial, validação de pautas recebidas e publicação oficial no portal.'
+                : 'Encaminhe notícias e notas de imprensa da sua Direção para aprovação editorial.'}
             </p>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            {isContentManagerOrAdmin && (
-              <span className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 ${
-                isNewsLimitReached ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-blue-50 text-[#1054A3]'
-              }`}>
-                <Tag className="w-3.5 h-3.5" />
-                <span>{activePublishedCount} / {MAX_SIMULTANEOUS_NEWS} Notícias no Portal</span>
+          {isContentManagerOrAdmin && (
+            <div className="flex items-center gap-3 text-xs text-slate-600 font-medium tabular-nums shrink-0">
+              <span className={isNewsLimitReached ? 'text-amber-700 font-semibold' : 'text-[#1054A3] font-semibold'}>
+                {activePublishedCount}/{MAX_SIMULTANEOUS_NEWS} publicadas
               </span>
-            )}
+              {pendingProposals.length > 0 && (
+                <>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span className="text-amber-700 font-semibold">
+                    {pendingProposals.length} proposta{pendingProposals.length > 1 ? 's' : ''} pendente{pendingProposals.length > 1 ? 's' : ''}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+        </div>
 
-            {pendingProposals.length > 0 && isContentManagerOrAdmin && (
-              <span className="px-3 py-1.5 rounded-lg text-xs font-extrabold bg-amber-500 text-slate-950 flex items-center gap-1.5 shadow-xs">
-                <Clock className="w-3.5 h-3.5" />
-                <span>{pendingProposals.length} Proposta{pendingProposals.length > 1 ? 's' : ''} das Direções</span>
-              </span>
+        {/* Seletor horizontal exibido apenas em modo autónomo (sem controlo pelo menu lateral) */}
+        {!controlledSubTab && (
+          <div className="flex flex-wrap gap-1.5 border-t border-slate-100 pt-3">
+            {isContentManagerOrAdmin ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('noticias')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    subTab === 'noticias'
+                      ? 'bg-[#1054A3] text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  Notícias Publicadas ({publishedNews.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('propostas_direcoes')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    subTab === 'propostas_direcoes'
+                      ? 'bg-[#1054A3] text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  Propostas das Direções ({pendingProposals.length})
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('minhas_pautas')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    subTab === 'minhas_pautas'
+                      ? 'bg-[#1054A3] text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  Minhas Pautas ({myDirectionProposals.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('noticias')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    subTab === 'noticias'
+                      ? 'bg-[#1054A3] text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  Portal Público ({publishedNews.length})
+                </button>
+              </>
             )}
           </div>
-        </div>
-
-        {/* ABAS DE NAVEGAÇÃO */}
-        <div className="flex gap-2 border-t border-slate-100 pt-3 overflow-x-auto no-scrollbar">
-          {/* Aba 1: Para Gestor de Conteúdo e Admins: Notícias do Portal */}
-          {isContentManagerOrAdmin && (
-            <button
-              onClick={() => setSubTab('noticias')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
-                subTab === 'noticias'
-                  ? 'bg-[#1054A3] text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              <Newspaper className="w-4 h-4" />
-              <span>1. Notícias do Portal (Publicadas)</span>
-              <span className="bg-white/20 text-white px-1.5 py-0.2 rounded-full text-[10px]">
-                {publishedNews.length}
-              </span>
-            </button>
-          )}
-
-          {/* Aba 2: Propostas Recebidas das Direções (Para Gestor de Conteúdo) */}
-          {isContentManagerOrAdmin && (
-            <button
-              onClick={() => setSubTab('propostas_direcoes')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0 relative ${
-                subTab === 'propostas_direcoes'
-                  ? 'bg-[#1054A3] text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              <Send className="w-4 h-4 text-amber-300" />
-              <span>2. Propostas das Direções Municipais</span>
-              {pendingProposals.length > 0 && (
-                <span className="bg-amber-400 text-slate-950 font-black px-1.5 py-0.2 rounded-full text-[10px]">
-                  {pendingProposals.length}
-                </span>
-              )}
-            </button>
-          )}
-
-          {/* Aba para Gestor de Direção: Minhas Pautas Encaminhadas */}
-          {!isContentManagerOrAdmin && (
-            <button
-              onClick={() => setSubTab('minhas_pautas')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
-                subTab === 'minhas_pautas'
-                  ? 'bg-[#1054A3] text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              <Send className="w-4 h-4 text-amber-500" />
-              <span>Minhas Pautas Encaminhadas ao Administrador da Plataforma Digital</span>
-              <span className="bg-blue-100 text-[#1054A3] px-2 py-0.5 rounded-full text-[10px] font-bold">
-                {myDirectionProposals.length}
-              </span>
-            </button>
-          )}
-
-          {/* Aba de Notícias Públicas Gerais (Consulta para Direção) */}
-          {!isContentManagerOrAdmin && (
-            <button
-              onClick={() => setSubTab('noticias')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
-                subTab === 'noticias'
-                  ? 'bg-[#1054A3] text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              <Eye className="w-4 h-4 text-slate-500" />
-              <span>Notícias Atualmente no Portal Público ({publishedNews.length})</span>
-            </button>
-          )}
-
-          {/* Aba 3: Urgências e Alertas */}
-          {isContentManagerOrAdmin && (
-            <button
-              onClick={() => setSubTab('urgencias')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
-                subTab === 'urgencias'
-                  ? 'bg-[#1054A3] text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              <ShieldAlert className="w-4 h-4 text-rose-500" />
-              <span>3. Urgências & Alertas Municipais</span>
-              <span className="bg-rose-100 text-rose-700 px-1.5 py-0.2 rounded-full text-[10px] font-bold">
-                {alertsList.length}
-              </span>
-            </button>
-          )}
-        </div>
+        )}
       </div>
 
       {/* ========================================================================= */}
@@ -1321,73 +1142,7 @@ export const AdminNoticias: React.FC<AdminNoticiasProps> = ({ onShowFeedback, us
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* ABA: URGÊNCIAS & ALERTAS (APENAS GESTOR DE CONTEÚDO / ADMIN) */}
-      {/* ========================================================================= */}
-      {subTab === 'urgencias' && isContentManagerOrAdmin && (
-        <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-white p-4 border border-slate-200 rounded-2xl shadow-xs">
-            <div>
-              <h4 className="text-sm font-bold text-slate-900">
-                Alertas e Urgências Prioritárias no Topo do Portal
-              </h4>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Emitir comunicados de aviso, vacinação, trânsito ou proteção civil.
-              </p>
-            </div>
 
-            <button
-              onClick={() => setShowAlertModal(true)}
-              className="w-full sm:w-auto justify-center px-4 py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Emitir Novo Alerta</span>
-            </button>
-          </div>
-
-          {alertsList.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2 shadow-xs">
-              <AlertTriangle className="w-10 h-10 text-slate-300 mx-auto" />
-              <h4 className="text-sm font-bold text-slate-800">Nenhum alerta ou aviso ativo</h4>
-              <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Não existem alertas ou avisos de urgência emitidos no momento. Utilize o botão acima para emitir comunicados urgentes para os munícipes.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {alertsList.map((alert) => (
-                <div key={alert.id} className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className={`px-2.5 py-0.5 rounded text-[10px] font-extrabold uppercase ${
-                        alert.type === 'urgente' ? 'bg-rose-100 text-rose-800' : alert.type === 'warning' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'
-                      }`}>
-                        {alert.type}
-                      </span>
-                      <span className="text-[11px] text-slate-500 font-medium">{alert.date}</span>
-                      {alert.displayDurationLabel && (
-                        <span className="text-[10px] text-purple-700 bg-purple-50 px-2 py-0.5 rounded font-bold">
-                          {alert.displayDurationLabel}
-                        </span>
-                      )}
-                    </div>
-                    <h4 className="text-sm font-bold text-slate-900">{alert.title}</h4>
-                    <p className="text-xs text-slate-600">{alert.content}</p>
-                  </div>
-
-                  <button
-                    onClick={() => handleDeleteAlert(alert.id)}
-                    className="p-2 text-rose-600 hover:bg-rose-50 rounded-xl cursor-pointer shrink-0"
-                    title="Eliminar Alerta"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* ========================================================================= */}
       {/* MODAL DE CRIAÇÃO / EDIÇÃO / ENCAMINHAMENTO DE PAUTA */}
@@ -1561,7 +1316,7 @@ export const AdminNoticias: React.FC<AdminNoticiasProps> = ({ onShowFeedback, us
                   type="text"
                   value={newsImage}
                   onChange={(e) => setNewsImage(e.target.value)}
-                  placeholder="Ex: /uploads/noticia.webp ou /IMG-20260703-WA0032.jpg"
+                  placeholder="Ex: /api/v1/documentos/download.php?id=..."
                   className="w-full text-xs p-2 bg-white border border-slate-300 rounded-lg"
                 />
               )}
@@ -1817,97 +1572,7 @@ export const AdminNoticias: React.FC<AdminNoticiasProps> = ({ onShowFeedback, us
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* MODAL DE EMISSÃO DE ALERTA DE EMERGÊNCIA */}
-      {/* ========================================================================= */}
-      {showAlertModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto animate-in fade-in duration-150">
-          <form onSubmit={handleCreateAlert} className="bg-white border border-slate-200 rounded-2xl sm:rounded-3xl p-4 sm:p-6 max-w-lg w-full shadow-2xl space-y-4 my-auto max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h4 className="text-xs sm:text-sm font-extrabold text-rose-700 uppercase tracking-wide flex items-center gap-2">
-                <ShieldAlert className="w-5 h-5 text-rose-600" />
-                <span>Emitir Alerta Prioritário no Portal</span>
-              </h4>
-              <button 
-                type="button" 
-                onClick={() => setShowAlertModal(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer rounded-lg hover:bg-slate-100"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            <div>
-              <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Título do Alerta *</label>
-              <input 
-                type="text" 
-                value={alertTitle}
-                onChange={(e) => setAlertTitle(e.target.value)}
-                placeholder="Ex: Alerta de Vacinação Contra Poliomielite..."
-                required
-                className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Nível de Urgência</label>
-                <select
-                  value={alertType}
-                  onChange={(e) => setAlertType(e.target.value as any)}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold"
-                >
-                  <option value="urgente">Urgente / Emergência</option>
-                  <option value="warning">Aviso / Condicionamento</option>
-                  <option value="info">Informativo / Campanha</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Tempo de Exibição</label>
-                <select
-                  value={alertDurationHours}
-                  onChange={(e) => setAlertDurationHours(Number(e.target.value))}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold"
-                >
-                  <option value={24}>24 Horas</option>
-                  <option value={72}>3 Dias</option>
-                  <option value={168}>7 Dias</option>
-                  <option value={0}>Sem Limite (Permanente)</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Conteúdo do Alerta *</label>
-              <textarea 
-                value={alertContent}
-                onChange={(e) => setAlertContent(e.target.value)}
-                placeholder="Descreva as instruções para os munícipes..."
-                rows={3}
-                required
-                className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs"
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
-              <button
-                type="button"
-                onClick={() => setShowAlertModal(false)}
-                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold uppercase rounded-xl cursor-pointer"
-              >
-                Publicar Alerta
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
 
       {/* ========================================================================= */}
       {/* MODAL DE PRÉ-VISUALIZAÇÃO AO VIVO COMO NO PORTAL PÚBLICO */}

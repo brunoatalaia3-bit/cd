@@ -16,7 +16,9 @@ $email = trim((string)($input['cidadao_email'] ?? ''));
 $assunto = trim((string)($input['assunto'] ?? ''));
 $dataAg = trim((string)($input['data_agendada'] ?? ''));
 $horaAg = trim((string)($input['hora_agendada'] ?? ''));
-$direcaoId = isset($input['direcao_id']) && is_numeric($input['direcao_id']) ? (int)$input['direcao_id'] : null;
+$direcaoId = isset($input['direcao_id']) && is_numeric($input['direcao_id']) && (int)$input['direcao_id'] > 0
+    ? (int)$input['direcao_id']
+    : null;
 
 if ($nome === '' || $bi === '' || $telefone === '' || $assunto === '') {
     sendJsonResponse(false, 'Nome, BI, telefone e assunto são obrigatórios.', null, 422);
@@ -36,6 +38,13 @@ if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
 
 try {
     $db = getDatabaseConnection();
+    if ($direcaoId !== null) {
+        $chkDir = $db->prepare('SELECT id FROM direcoes WHERE id = :dir AND ativo = 1 AND eliminado_em IS NULL LIMIT 1');
+        $chkDir->execute([':dir' => $direcaoId]);
+        if (!$chkDir->fetch()) {
+            sendJsonResponse(false, 'Direção municipal indicada não foi encontrada.', null, 422);
+        }
+    }
     $codigo = 'AGD-' . gmdate('Y') . '-' . strtoupper(bin2hex(random_bytes(3)));
     $agora = utcNow();
 

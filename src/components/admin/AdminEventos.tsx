@@ -7,7 +7,8 @@ import {
 import { uploadImagemOtimizada, sanitizarUrlImagem } from '../../utils/imageOptimizer';
 import { ImageDropzoneUploader } from '../common/ImageDropzoneUploader';
 import { SafeImage } from '../common/SafeImage';
-import { StoredEventItem, getStoredEvents, saveEventsList } from '../../data/municipalStore';
+import { StoredEventItem, getStoredEvents, sincronizarEventosComMySQL } from '../../data/municipalStore';
+import { apiCriarEvento, apiEditarEvento, apiEliminarEvento } from '../../services/apiConfig';
 import { usePagination } from '../../hooks/usePagination';
 import { PaginationControls } from '../common/PaginationControls';
 
@@ -25,6 +26,8 @@ import { PaginationControls } from '../common/PaginationControls';
 interface AdminEventosProps {
   onShowFeedback: (msg: string) => void;
   userRole?: string;
+  controlledSubTab?: 'agenda' | 'propostas' | 'minhas_propostas';
+  onNavigateToPropostas?: () => void;
   currentUser?: {
     id?: string;
     nome?: string;
@@ -37,7 +40,7 @@ interface AdminEventosProps {
   };
 }
 
-export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, userRole, currentUser }) => {
+export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, userRole, controlledSubTab, onNavigateToPropostas, currentUser }) => {
   // REGRA ESTRITA: Identificação infalível do Administrador da Plataforma Digital
   const effectiveRole = userRole || currentUser?.nivel;
   const isContentManager = 
@@ -63,8 +66,18 @@ export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, user
   
   const isVisualizador = !isContentManager && !isAdminSupervisor && effectiveRole === 'visualizador';
 
-  // Sub-abas de navegação interna
-  const [subTab, setSubTab] = useState<'agenda' | 'propostas' | 'minhas_propostas'>('agenda');
+  // Sub-abas de navegação interna (controlada pelo menu lateral quando fornecida)
+  const [internalSubTab, setInternalSubTab] = useState<'agenda' | 'propostas' | 'minhas_propostas'>(
+    controlledSubTab || 'agenda'
+  );
+  const subTab = controlledSubTab ?? internalSubTab;
+  const setSubTab = (next: 'agenda' | 'propostas' | 'minhas_propostas') => setInternalSubTab(next);
+
+  useEffect(() => {
+    if (controlledSubTab) {
+      setInternalSubTab(controlledSubTab);
+    }
+  }, [controlledSubTab]);
 
   // Estado sincronizado com o municipalStore
   const [eventos, setEventos] = useState<StoredEventItem[]>(() => getStoredEvents());
@@ -75,6 +88,7 @@ export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, user
 
   useEffect(() => {
     reloadEvents();
+    void sincronizarEventosComMySQL().then(setEventos);
     window.addEventListener('municipal_events_changed', reloadEvents);
     return () => {
       window.removeEventListener('municipal_events_changed', reloadEvents);
@@ -100,6 +114,7 @@ export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, user
   const [categoria, setCategoria] = useState('Geral');
   const [status, setStatus] = useState<'Publicado' | 'Em Revisão' | 'Rascunho'>('Publicado');
   const [imagem, setImagem] = useState('');
+  const [imagemDocId, setImagemDocId] = useState<number | null>(null);
 
   // Propostas pendentes a aguardar validação do Gestor de Conteúdo
   const pendingProposals = eventos.filter(e => e.status === 'Em Revisão');
@@ -118,6 +133,7 @@ export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, user
     setLocal('');
     setCategoria('Geral');
     setImagem('');
+    setImagemDocId(null);
     setStatus(isContentManager ? 'Publicado' : 'Em Revisão');
   };
 
@@ -136,68 +152,67 @@ export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, user
     setLocal(item.local);
     setCategoria(item.categoria);
     setImagem(item.imagem);
+    setImagemDocId(item.imagem_doc_id ?? null);
     setStatus(item.status);
     setShowModal(true);
   };
 
-  const handleSalvarEvento = (e: React.FormEvent) => {
+  const handleSalvarEvento = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!titulo.trim() || !data.trim()) {
-      alert('Por favor preencha o título e a data do evento.');
+    if (!titulo.trim() || !data.trim() || !local.trim() || !descricao.trim()) {
+      alert('Por favor preencha o título, descrição, data e local do evento.');
       return;
     }
 
-    // Se é o Gestor de Conteúdo, publica diretamente ou escolhe o estado.
-    // Se é outro operador/direção, entra obrigatoriamente como "Em Revisão" para o Gestor de Conteúdo avaliar.
     let targetStatus: 'Publicado' | 'Em Revisão' | 'Rascunho' = status;
     if (!isContentManager) {
       targetStatus = 'Em Revisão';
     }
 
-    let updatedList: StoredEventItem[];
     const safeImage = sanitizarUrlImagem(imagem.trim(), '');
 
     if (editingEventId) {
-      updatedList = eventos.map(ev => {
-        if (ev.id === editingEventId) {
-          return {
-            ...ev,
-            titulo: titulo.trim(),
-            descricao: descricao.trim(),
-            data: data.trim(),
-            hora: hora.trim() || '09:00',
-            local: local.trim() || 'Município do Cacuaco',
-            imagem: safeImage,
-            categoria,
-            status: targetStatus
-          };
-        }
-        return ev;
-      });
-      onShowFeedback(
-        isContentManager && targetStatus === 'Publicado'
-          ? 'Evento oficial atualizado e publicado na agenda do portal!'
-          : 'Alterações guardadas com sucesso!'
-      );
-    } else {
-      const novoEvento: StoredEventItem = {
-        id: `ev-${Date.now()}`,
+      const apiRes = await apiEditarEvento({
+        id: editingEventId,
         titulo: titulo.trim(),
         descricao: descricao.trim(),
         data: data.trim(),
         hora: hora.trim() || '09:00',
-        local: local.trim() || 'Município do Cacuaco',
+        local: local.trim(),
         imagem: safeImage,
+        imagem_doc_id: imagemDocId ?? undefined,
         categoria,
-        status: targetStatus,
-        origem: isContentManager 
-          ? 'Administração Municipal de Cacuaco' 
-          : (currentUser?.areaSetorial || currentUser?.cargo || 'Direção Setorial'),
-        submetidoPor: currentUser?.nome || (isContentManager ? 'Carlos Francisco' : 'Operador'),
-        submetidoPorCargo: currentUser?.cargo || (isContentManager ? 'Redator e Gestor de Comunicação' : 'Operador'),
-        dataSubmissao: 'Hoje às ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      };
-      updatedList = [novoEvento, ...eventos];
+        status: targetStatus
+      });
+      if (!apiRes.success) {
+        onShowFeedback(`Erro ao atualizar evento no servidor: ${apiRes.message || 'Falha ao persistir.'}`);
+        return;
+      }
+      const synced = await sincronizarEventosComMySQL();
+      setEventos(synced);
+      onShowFeedback(
+        isContentManager && targetStatus === 'Publicado'
+          ? 'Evento oficial atualizado e publicado na agenda do portal!'
+          : 'Alterações guardadas na base de dados com sucesso!'
+      );
+    } else {
+      const apiRes = await apiCriarEvento({
+        titulo: titulo.trim(),
+        descricao: descricao.trim(),
+        data: data.trim(),
+        hora: hora.trim() || '09:00',
+        local: local.trim(),
+        imagem: safeImage,
+        imagem_doc_id: imagemDocId ?? undefined,
+        categoria,
+        status: targetStatus
+      });
+      if (!apiRes.success) {
+        onShowFeedback(`Erro ao registar evento no servidor: ${apiRes.message || 'Verifique os campos (data AAAA-MM-DD ou DD/MM/AAAA).'}`);
+        return;
+      }
+      const synced = await sincronizarEventosComMySQL();
+      setEventos(synced);
 
       if (isContentManager) {
         onShowFeedback('Evento oficial registado e publicado com sucesso na agenda do Portal!');
@@ -206,36 +221,40 @@ export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, user
       }
     }
 
-    saveEventsList(updatedList);
-    setEventos(updatedList);
     resetForm();
     setShowModal(false);
   };
 
   // Aprovação oficial da proposta pelo Administrador da Plataforma Digital
-  const handleAprovarEvento = (id: string) => {
+  const handleAprovarEvento = async (id: string) => {
     if (!isContentManager) {
       onShowFeedback('Ação Bloqueada: Apenas o Administrador da Plataforma Digital pode aprovar eventos oficiais.');
       return;
     }
-    const updated = eventos.map(ev => 
-      ev.id === id ? { ...ev, status: 'Publicado' as const, notaDevolucao: undefined } : ev
-    );
-    saveEventsList(updated);
-    setEventos(updated);
+    const apiRes = await apiEditarEvento({ id, status: 'Publicado', notaDevolucao: '' });
+    if (!apiRes.success) {
+      onShowFeedback(`Erro ao aprovar evento no servidor: ${apiRes.message || 'Falha ao persistir.'}`);
+      return;
+    }
+    const synced = await sincronizarEventosComMySQL();
+    setEventos(synced);
     onShowFeedback('Proposta aprovada! O evento foi publicado oficialmente na agenda do Portal de Cacuaco.');
   };
 
   // Devolução com parecer editorial
-  const handleConfirmarDevolucao = () => {
+  const handleConfirmarDevolucao = async () => {
     if (!selectedProposalToReturn) return;
-    const updated = eventos.map(ev => 
-      ev.id === selectedProposalToReturn.id 
-        ? { ...ev, status: 'Rascunho' as const, notaDevolucao: parecerDevolucao.trim() } 
-        : ev
-    );
-    saveEventsList(updated);
-    setEventos(updated);
+    const apiRes = await apiEditarEvento({
+      id: selectedProposalToReturn.id,
+      status: 'Rascunho',
+      notaDevolucao: parecerDevolucao.trim()
+    });
+    if (!apiRes.success) {
+      onShowFeedback(`Erro ao devolver proposta no servidor: ${apiRes.message || 'Falha ao persistir.'}`);
+      return;
+    }
+    const synced = await sincronizarEventosComMySQL();
+    setEventos(synced);
     setShowDevolucaoModal(false);
     setSelectedProposalToReturn(null);
     setParecerDevolucao('');
@@ -243,15 +262,19 @@ export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, user
   };
 
   // Eliminar evento
-  const handleEliminar = (id: string, t: string) => {
+  const handleEliminar = async (id: string, t: string) => {
     if (!isContentManager && !isAdminSupervisor) {
       onShowFeedback('Apenas o Administrador da Plataforma Digital ou Administradores podem eliminar eventos da agenda.');
       return;
     }
     if (confirm(`Tem a certeza que deseja eliminar o evento "${t}"?`)) {
-      const updated = eventos.filter(ev => ev.id !== id);
-      saveEventsList(updated);
-      setEventos(updated);
+      const apiRes = await apiEliminarEvento(id);
+      if (!apiRes.success) {
+        onShowFeedback(`Erro ao eliminar evento no servidor: ${apiRes.message || 'Falha ao remover.'}`);
+        return;
+      }
+      const synced = await sincronizarEventosComMySQL();
+      setEventos(synced);
       onShowFeedback('Evento eliminado com sucesso!');
     }
   };
@@ -289,183 +312,171 @@ export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, user
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
       
-      {/* BANNER INFORMATIVO / SUPERVISÃO INSTITUCIONAL */}
+      {/* INFORMAÇÃO CONTEXTUAL / SUPERVISÃO INSTITUCIONAL */}
       {isAdminSupervisor && (
-        <div className="p-4 bg-gradient-to-r from-amber-50 via-yellow-50 to-orange-50 border border-amber-200 rounded-2xl flex items-start gap-3.5 shadow-xs">
-          <div className="p-2 bg-amber-500 text-slate-950 rounded-xl shrink-0 mt-0.5 shadow-xs">
-            <ShieldAlert className="w-5 h-5" />
+        <div className="p-4 bg-white border border-slate-200 border-l-4 border-l-amber-500 rounded-xl flex items-start gap-3">
+          <div className="p-2 bg-amber-50 text-amber-700 rounded-lg shrink-0 mt-0.5">
+            <ShieldAlert className="w-4 h-4" />
           </div>
-          <div className="text-xs space-y-1 text-slate-800">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-extrabold text-amber-900 uppercase tracking-wide">
-                Supervisão Institucional da Agenda
-              </span>
-              <span className="bg-amber-100 text-amber-900 font-bold px-2 py-0.5 rounded text-[10px]">
-                Validação Editorial Exclusiva do Administrador da Plataforma Digital
-              </span>
-            </div>
-            <p className="text-slate-700 leading-relaxed font-medium">
+          <div className="text-xs space-y-1 text-slate-700">
+            <p className="font-bold text-slate-900">
+              Supervisão Institucional da Agenda · Validação Editorial do Administrador da Plataforma Digital
+            </p>
+            <p className="text-slate-600 leading-relaxed">
               A publicação oficial de eventos na agenda municipal é centralizada pelo <strong>Administrador da Plataforma Digital</strong>. Como Administrador, dispõe de supervisão global sobre todos os eventos publicados e em análise.
             </p>
           </div>
         </div>
       )}
 
-      {/* BANNER PARA OPERADORES E DIREÇÕES (EXPLICA QUE ELES PROPÕEM E O GESTOR RECEBE) */}
+      {/* NOTA PARA OPERADORES E DIREÇÕES */}
       {!isContentManager && !isAdminSupervisor && !isVisualizador && (
-        <div className="p-4 bg-gradient-to-r from-blue-50 via-sky-50 to-indigo-50 border border-blue-200 rounded-2xl flex items-start gap-3.5 shadow-xs">
-          <div className="p-2 bg-[#1054A3] text-white rounded-xl shrink-0 mt-0.5 shadow-xs">
-            <Send className="w-5 h-5" />
+        <div className="p-4 bg-white border border-slate-200 border-l-4 border-l-[#1054A3] rounded-xl flex items-start gap-3">
+          <div className="p-2 bg-blue-50 text-[#1054A3] rounded-lg shrink-0 mt-0.5">
+            <Send className="w-4 h-4" />
           </div>
-          <div className="text-xs space-y-1 text-slate-800">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-extrabold text-[#1054A3] uppercase tracking-wide">
-                Submissão de Pautas & Eventos Setoriais
-              </span>
-              <span className="bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded text-[10px]">
-                Destino: Administrador da Plataforma Digital
-              </span>
-            </div>
-            <p className="text-slate-600 leading-relaxed font-medium">
+          <div className="text-xs space-y-1 text-slate-700">
+            <p className="font-bold text-slate-900">
+              Submissão de Pautas & Eventos Setoriais · Destino: Administrador da Plataforma Digital
+            </p>
+            <p className="text-slate-600 leading-relaxed">
               Os eventos submetidos pela sua Direção ou Instituição são encaminhados diretamente para o <strong>Administrador da Plataforma Digital</strong>, que faz a revisão editorial e publica na agenda oficial do Portal.
             </p>
           </div>
         </div>
       )}
 
-      {/* ALERTA DE PROPOSTAS RECEBIDAS A AGUARDAR VALIDAÇÃO (VISÃO DO GESTOR DE CONTEÚDO) */}
-      {isContentManager && pendingProposals.length > 0 && (
-        <div className="p-4 bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/5 border-2 border-amber-300 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs">
-              <Inbox className="w-5 h-5" />
+      {/* ALERTA DE PROPOSTAS RECEBIDAS A AGUARDAR VALIDAÇÃO */}
+      {isContentManager && pendingProposals.length > 0 && subTab !== 'propostas' && (
+        <div className="p-4 bg-white border border-amber-300 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 flex items-center justify-center shrink-0">
+              <Inbox className="w-4 h-4" />
             </div>
-            <div>
-              <h4 className="text-xs font-bold text-amber-950 uppercase tracking-wide flex items-center gap-2">
-                <span>Recebeu {pendingProposals.length} Nova{pendingProposals.length !== 1 ? 's' : ''} Proposta{pendingProposals.length !== 1 ? 's' : ''} de Evento</span>
-                <span className="bg-amber-500 text-white text-[10px] font-black px-2 py-0.5 rounded-full">
-                  Pendente
-                </span>
+            <div className="min-w-0">
+              <h4 className="text-xs font-bold text-slate-900">
+                {pendingProposals.length} proposta{pendingProposals.length !== 1 ? 's' : ''} de evento a aguardar revisão
               </h4>
-              <p className="text-xs text-amber-900 mt-0.5">
-                Direções e operadores submeteram atividades que aguardam a sua validação editorial para publicação.
+              <p className="text-xs text-slate-600 mt-0.5">
+                Direções e operadores submeteram atividades que aguardam validação editorial.
               </p>
             </div>
           </div>
 
           <button
-            onClick={() => setSubTab('propostas')}
-            className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-xs cursor-pointer flex items-center justify-center gap-2 shrink-0 transition-all"
+            type="button"
+            onClick={() => {
+              if (onNavigateToPropostas) {
+                onNavigateToPropostas();
+              } else {
+                setSubTab('propostas');
+              }
+            }}
+            className="w-full sm:w-auto px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl cursor-pointer flex items-center justify-center gap-2 shrink-0 transition-colors"
           >
-            <span>Rever Propostas Agora ({pendingProposals.length})</span>
+            <span>Rever Propostas ({pendingProposals.length})</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
       )}
 
       {/* CABEÇALHO COM AÇÕES */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 border border-slate-200 rounded-2xl shadow-xs">
-        <div>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 sm:p-5 border border-slate-200 rounded-2xl">
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <Calendar className="w-5 h-5 text-[#1054A3]" />
-            <h3 className="text-sm font-extrabold text-[#1054A3] uppercase tracking-wide">
-              {isContentManager 
-                ? 'Gestão da Agenda & Eventos Municipais' 
+            <Calendar className="w-4 h-4 text-[#1054A3] shrink-0" />
+            <h3 className="text-sm font-bold text-slate-900">
+              {subTab === 'propostas'
+                ? 'Propostas de Eventos das Direções'
+                : subTab === 'minhas_propostas'
+                ? 'Minhas Propostas de Eventos'
+                : isContentManager
+                ? 'Agenda & Eventos Municipais'
                 : 'Agenda Municipal & Propostas de Eventos'}
             </h3>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            {isContentManager 
-              ? 'Painel Editorial Oficial: publique novos eventos e aprove as propostas enviadas pelas Direções e Operadores.'
+            {subTab === 'propostas'
+              ? 'Analise, aprove ou devolva propostas submetidas pelas direções e unidades setoriais.'
+              : isContentManager
+              ? 'Publique eventos oficiais na agenda pública e faça a gestão das atividades do município.'
               : 'Agendamento de cerimónias institucionais, feiras, inaugurações e atividades nos bairros do Cacuaco.'}
           </p>
         </div>
 
-        {/* BOTÃO DE AÇÃO:
-            - GESTOR DE CONTEÚDO: "Criar Novo Evento" (publica direto, não propõe para si mesmo!)
-            - OUTROS: "Propor Evento ao Gestor de Conteúdo"
-        */}
         {isContentManager ? (
           <button
+            type="button"
             onClick={openCreateModal}
-            className="px-4 py-2.5 bg-[#1054A3] hover:bg-blue-700 text-white font-bold rounded-xl text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-sm shrink-0 transition-all"
+            className="w-full sm:w-auto px-4 py-2.5 bg-[#1054A3] hover:bg-blue-700 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer shrink-0 transition-colors"
           >
             <Plus className="w-4 h-4" />
             <span>Criar Novo Evento</span>
           </button>
         ) : isAdminSupervisor ? (
-          <span className="px-3.5 py-2 bg-slate-100 border border-slate-200 text-slate-600 rounded-xl text-xs font-bold flex items-center gap-1.5 shrink-0">
-            <Lock className="w-3.5 h-3.5 text-amber-500" />
+          <span className="px-3.5 py-2 bg-slate-100 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold flex items-center gap-1.5 shrink-0">
+            <Lock className="w-3.5 h-3.5 text-amber-600" />
             <span>Supervisão Institucional</span>
           </span>
         ) : isVisualizador ? null : (
           <button
+            type="button"
             onClick={openCreateModal}
-            className="px-4 py-2.5 bg-[#1054A3] hover:bg-blue-700 text-white font-bold rounded-xl text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-sm shrink-0 transition-all"
+            className="w-full sm:w-auto px-4 py-2.5 bg-[#1054A3] hover:bg-blue-700 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer shrink-0 transition-colors"
           >
-            <Send className="w-4 h-4 text-amber-400" />
-            <span>Propor Evento ao Administrador da Plataforma Digital</span>
+            <Send className="w-4 h-4 text-amber-300" />
+            <span>Propor Evento</span>
           </button>
         )}
       </div>
 
-      {/* SUB-ABAS DE NAVEGAÇÃO */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto">
-        <button
-          onClick={() => setSubTab('agenda')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
-            subTab === 'agenda'
-              ? 'bg-[#1054A3] text-white shadow-xs'
-              : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
-          }`}
-        >
-          <Calendar className="w-4 h-4" />
-          <span>Agenda Oficial (Publicados)</span>
-          <span className={`px-2 py-0.2 text-[10px] rounded-full font-black ${
-            subTab === 'agenda' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
-          }`}>
-            {publishedEvents.length}
-          </span>
-        </button>
-
-        {/* ABA EXCLUSIVA DO GESTOR DE CONTEÚDO & ADMINS: CAIXA DE PROPOSTAS RECEBIDAS */}
-        {(isContentManager || isAdminSupervisor) && (
+      {/* SUB-ABAS LOCAIS (APENAS EM MODO AUTÓNOMO, OCULTAS QUANDO CONTROLADAS PELO MENU LATERAL) */}
+      {!controlledSubTab && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
           <button
-            onClick={() => setSubTab('propostas')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
-              subTab === 'propostas'
-                ? 'bg-amber-600 text-white shadow-xs'
-                : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
-            }`}
-          >
-            <Inbox className="w-4 h-4 text-amber-400" />
-            <span>Propostas Recebidas das Direções</span>
-            {pendingProposals.length > 0 && (
-              <span className="px-2 py-0.2 bg-amber-400 text-slate-950 text-[10px] rounded-full font-black animate-pulse">
-                {pendingProposals.length} pendente{pendingProposals.length !== 1 ? 's' : ''}
-              </span>
-            )}
-          </button>
-        )}
-
-        {/* ABA PARA QUEM NÃO É GESTOR DE CONTEÚDO: MINHAS PROPOSTAS */}
-        {!isContentManager && !isAdminSupervisor && (
-          <button
-            onClick={() => setSubTab('minhas_propostas')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
-              subTab === 'minhas_propostas'
+            type="button"
+            onClick={() => setSubTab('agenda')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
+              subTab === 'agenda'
                 ? 'bg-[#1054A3] text-white shadow-xs'
                 : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
             }`}
           >
-            <Send className="w-4 h-4 text-amber-400" />
-            <span>Minhas Propostas Submetidas</span>
-            <span className="px-2 py-0.2 text-[10px] rounded-full font-black bg-slate-100 text-slate-700">
-              {myProposals.length}
-            </span>
+            <Calendar className="w-4 h-4" />
+            <span>Agenda Oficial ({publishedEvents.length})</span>
           </button>
-        )}
-      </div>
+
+          {(isContentManager || isAdminSupervisor) && (
+            <button
+              type="button"
+              onClick={() => setSubTab('propostas')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
+                subTab === 'propostas'
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
+              }`}
+            >
+              <Inbox className="w-4 h-4" />
+              <span>Propostas das Direções ({pendingProposals.length})</span>
+            </button>
+          )}
+
+          {!isContentManager && !isAdminSupervisor && (
+            <button
+              type="button"
+              onClick={() => setSubTab('minhas_propostas')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
+                subTab === 'minhas_propostas'
+                  ? 'bg-[#1054A3] text-white shadow-xs'
+                  : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
+              }`}
+            >
+              <Send className="w-4 h-4" />
+              <span>Minhas Propostas ({myProposals.length})</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* FILTROS E PESQUISA */}
       <div className="bg-white p-4 border border-slate-200 rounded-2xl shadow-xs flex flex-col sm:flex-row items-center gap-3">
@@ -606,11 +617,15 @@ export const AdminEventos: React.FC<AdminEventosProps> = ({ onShowFeedback, user
                     onChange={(caminho, previewUrl, stats) => {
                       const safeUrl = sanitizarUrlImagem(previewUrl || caminho, '');
                       setImagem(safeUrl);
+                      setImagemDocId(stats?.docId ?? null);
                       if (stats) {
                         onShowFeedback(`Cartaz do evento otimizado em WebP (${stats.reducaoPercentual}% menor)!`);
                       }
                     }}
-                    onRemove={() => setImagem('')}
+                    onRemove={() => {
+                      setImagem('');
+                      setImagemDocId(null);
+                    }}
                     helpText="Conversão automática para WebP 1200×800 com redução drástica de peso e máxima nitidez."
                   />
 

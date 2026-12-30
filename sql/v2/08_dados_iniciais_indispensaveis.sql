@@ -68,12 +68,30 @@ CROSS JOIN (
 WHERE p.codigo = 'admin_geral'
 ON DUPLICATE KEY UPDATE `permitido` = VALUES(`permitido`);
 
--- admin_tecnico: visualizar/criar/editar nos módulos operacionais e estrutura
+-- admin_tecnico (Admin Auxiliar): gestão técnica de utilizadores + receção/despacho de protocolos e documentos (sem alterar instituições/direções)
 INSERT INTO `perfil_permissoes` (`perfil_id`, `modulo_id`, `acao`, `permitido`)
 SELECT p.id, m.id, a.acao, 1
 FROM `perfis_acesso` p
-JOIN `modulos_sistema` m ON m.codigo IN ('protocolos','cadastramentos','transportes','instituicoes','direcoes','comunicacoes','documentos','auditoria')
-CROSS JOIN (SELECT 'visualizar' AS acao UNION ALL SELECT 'criar' UNION ALL SELECT 'editar') a
+JOIN `modulos_sistema` m ON m.codigo = 'utilizadores'
+CROSS JOIN (
+  SELECT 'visualizar' AS acao UNION ALL SELECT 'criar' UNION ALL SELECT 'editar'
+  UNION ALL SELECT 'eliminar' UNION ALL SELECT 'administrar'
+) a
+WHERE p.codigo = 'admin_tecnico'
+ON DUPLICATE KEY UPDATE `permitido` = VALUES(`permitido`);
+
+INSERT INTO `perfil_permissoes` (`perfil_id`, `modulo_id`, `acao`, `permitido`)
+SELECT p.id, m.id, a.acao, 1
+FROM `perfis_acesso` p
+JOIN `modulos_sistema` m ON m.codigo IN ('protocolos','comunicacoes','documentos')
+CROSS JOIN (SELECT 'visualizar' AS acao UNION ALL SELECT 'criar' UNION ALL SELECT 'editar' UNION ALL SELECT 'despachar') a
+WHERE p.codigo = 'admin_tecnico'
+ON DUPLICATE KEY UPDATE `permitido` = VALUES(`permitido`);
+
+INSERT INTO `perfil_permissoes` (`perfil_id`, `modulo_id`, `acao`, `permitido`)
+SELECT p.id, m.id, 'visualizar', 1
+FROM `perfis_acesso` p
+JOIN `modulos_sistema` m ON m.codigo IN ('auditoria','direcoes','instituicoes')
 WHERE p.codigo = 'admin_tecnico'
 ON DUPLICATE KEY UPDATE `permitido` = VALUES(`permitido`);
 
@@ -93,29 +111,48 @@ JOIN `modulos_sistema` m ON m.codigo IN ('instituicoes','direcoes')
 WHERE p.codigo = 'secretaria_geral'
 ON DUPLICATE KEY UPDATE `permitido` = VALUES(`permitido`);
 
--- admin_plataforma: portal público e moderação editorial
+-- admin_plataforma: portal público, moderação editorial e administração operacional de configurações
 INSERT INTO `perfil_permissoes` (`perfil_id`, `modulo_id`, `acao`, `permitido`)
 SELECT p.id, m.id, a.acao, 1
 FROM `perfis_acesso` p
 JOIN `modulos_sistema` m ON m.codigo IN ('noticias','eventos','galeria','configuracoes','documentos')
-CROSS JOIN (SELECT 'visualizar' AS acao UNION ALL SELECT 'criar' UNION ALL SELECT 'editar' UNION ALL SELECT 'eliminar' UNION ALL SELECT 'aprovar') a
+CROSS JOIN (SELECT 'visualizar' AS acao UNION ALL SELECT 'criar' UNION ALL SELECT 'editar' UNION ALL SELECT 'eliminar' UNION ALL SELECT 'aprovar' UNION ALL SELECT 'administrar') a
 WHERE p.codigo = 'admin_plataforma'
 ON DUPLICATE KEY UPDATE `permitido` = VALUES(`permitido`);
 
--- gestor_direcao: gestão da sua direção (âmbito aplicado pelo backend PHP)
+-- gestor_direcao: gestão integral (incluindo criação/desativação/eliminação) das instituições da sua direção (âmbito aplicado pelo backend PHP)
 INSERT INTO `perfil_permissoes` (`perfil_id`, `modulo_id`, `acao`, `permitido`)
 SELECT p.id, m.id, a.acao, 1
 FROM `perfis_acesso` p
-JOIN `modulos_sistema` m ON m.codigo IN ('protocolos','instituicoes','comunicacoes','cadastramentos','transportes','documentos','noticias','eventos','galeria')
+JOIN `modulos_sistema` m ON m.codigo IN ('instituicoes','direcoes')
+CROSS JOIN (
+  SELECT 'visualizar' AS acao UNION ALL SELECT 'criar' UNION ALL SELECT 'editar'
+  UNION ALL SELECT 'eliminar' UNION ALL SELECT 'despachar' UNION ALL SELECT 'aprovar'
+) a
+WHERE p.codigo = 'gestor_direcao'
+ON DUPLICATE KEY UPDATE `permitido` = VALUES(`permitido`);
+
+INSERT INTO `perfil_permissoes` (`perfil_id`, `modulo_id`, `acao`, `permitido`)
+SELECT p.id, m.id, a.acao, 1
+FROM `perfis_acesso` p
+JOIN `modulos_sistema` m ON m.codigo IN ('protocolos','comunicacoes','cadastramentos','transportes','documentos','noticias','eventos','galeria')
 CROSS JOIN (SELECT 'visualizar' AS acao UNION ALL SELECT 'criar' UNION ALL SELECT 'editar' UNION ALL SELECT 'despachar' UNION ALL SELECT 'aprovar') a
 WHERE p.codigo = 'gestor_direcao'
 ON DUPLICATE KEY UPDATE `permitido` = VALUES(`permitido`);
 
--- coordenador_instituicao: gestão e comunicação da sua única instituição (âmbito aplicado pelo backend PHP)
+-- coordenador_instituicao: edição e comunicação da sua única instituição (NÃO cria nem elimina instituições)
 INSERT INTO `perfil_permissoes` (`perfil_id`, `modulo_id`, `acao`, `permitido`)
 SELECT p.id, m.id, a.acao, 1
 FROM `perfis_acesso` p
-JOIN `modulos_sistema` m ON m.codigo IN ('protocolos','instituicoes','comunicacoes','documentos','eventos','galeria')
+JOIN `modulos_sistema` m ON m.codigo IN ('instituicoes')
+CROSS JOIN (SELECT 'visualizar' AS acao UNION ALL SELECT 'editar') a
+WHERE p.codigo = 'coordenador_instituicao'
+ON DUPLICATE KEY UPDATE `permitido` = VALUES(`permitido`);
+
+INSERT INTO `perfil_permissoes` (`perfil_id`, `modulo_id`, `acao`, `permitido`)
+SELECT p.id, m.id, a.acao, 1
+FROM `perfis_acesso` p
+JOIN `modulos_sistema` m ON m.codigo IN ('protocolos','comunicacoes','documentos','eventos','galeria')
 CROSS JOIN (SELECT 'visualizar' AS acao UNION ALL SELECT 'criar' UNION ALL SELECT 'editar') a
 WHERE p.codigo = 'coordenador_instituicao'
 ON DUPLICATE KEY UPDATE `permitido` = VALUES(`permitido`);

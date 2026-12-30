@@ -6,7 +6,7 @@
  * 
  * FASE DE DESENVOLVIMENTO (CLIENT-SIDE PERSISTENCE):
  * Este ficheiro atua como um repositório central de dados (Service Abstraction Layer),
- * encapsulando todas as leituras, gravações, atualizações e eliminações em LocalStorage.
+ * encapsulando todas as leituras, gravações, atualizações e eliminações em cache em memória.
  * 
  * PONTOS DE SUBSTTUIÇÃO FUTURA PELO BACKEND EM PHP & MYSQL:
  * Quando o Backend em PHP e a Base de Dados MySQL (Capítulo 12) estiverem operacionais:
@@ -28,20 +28,20 @@ import { NewsItem, AlertItem, RoleType, UserAccountStatus, UserAccountItem, Nive
 export type { HealthFacility, ComunicadoInstitucional };
 import { newsList as initialNewsList, alertsList as initialAlertsList } from './municipalData';
 import { getStoredDirecaoEntidades, addDirecaoEntidade, getDefaultDirectorPhoto, DIRECAO_CONFIGS } from './direcoesEntidadesData';
-import { 
-  apiListarNoticias, 
-  apiCriarNoticia, 
+import {
+  apiListarNoticias,
+  apiCriarNoticia,
   apiEditarNoticia,
   apiEliminarNoticia,
-  apiListarProtocolos, 
-  apiCriarProtocolo, 
+  apiListarProtocolos,
+  apiCriarProtocolo,
   apiEditarProtocolo,
   apiEliminarProtocolo,
-  apiListarInstituicoes, 
-  apiCriarInstituicao, 
+  apiListarInstituicoes,
+  apiCriarInstituicao,
   apiEditarInstituicao,
   apiEliminarInstituicao,
-  apiListarUtilizadores, 
+  apiListarUtilizadores,
   apiCriarUtilizador,
   apiEditarUtilizador,
   apiEliminarUtilizador,
@@ -56,25 +56,18 @@ import {
   apiListarCadastramentos,
   apiSalvarCadastramento,
   apiEliminarCadastramento,
-  fsSubscreverProtocolos,
-  fsSubscreverComunicados,
-  fsSubscreverInstituicoes,
-  fsSubscreverNoticias,
-  fsSubscreverUtilizadores,
-  fsSubscreverCadastramentos,
-  fsSubscreverHeroSlides,
-  fsSalvarHeroSlides,
-  apiGetEstatisticas,
-  apiLimparLocalStorageLegado,
-  USE_PHP_BACKEND, 
-  isPhpEnvironmentActive 
+  apiListarTodasConfiguracoesPortalPhp,
+  apiSalvarConfiguracaoPortalChavePhp,
+  apiListarMembrosPhp,
+  apiListarFaqsPhp,
+  apiGetEstatisticas
 } from '../services/apiConfig';
-import { fsSalvarConfiguracao, fsSubscreverConfiguracao } from '../services/firestoreService';
-import { isPhpBackendActive, isPhpModuleEnabled } from '../services/phpApiClient';
+import { obterTokenSessao } from '../utils/session';
 import {
   mapPhpEstatisticasToCards,
   setCachedPhpEstatisticas,
-  getCachedPhpEstatisticas
+  getCachedPhpEstatisticas,
+  mapFaqFromPhp
 } from '../services/phpContracts';
 import { sanitizarUrlImagem } from '../utils/imageOptimizer';
 import { gerarPdfDataUrl, converterProtocoloParaPdfOptions } from '../utils/pdfDocumentGenerator';
@@ -144,153 +137,193 @@ export interface ContactosData {
   mapaLocalizacao?: string;
   mapaGoogleUrl?: string;
   sloganRodape?: string;
+  logoUrl?: string;
+  heroBannerUrl?: string;
 }
 
 /**
- * Utilitário seguro para salvar dados no LocalStorage com proteção ativa contra QuotaExceededError.
+ * Utilitário seguro para salvar dados no cache em memória com proteção ativa contra QuotaExceededError.
  * Se o limite de 5MB for atingido, executa purga de chaves legadas e remove anexos Base64 pesados.
  */
-export const safeLocalStorageSet = (key: string, data: any): boolean => {
-  if (typeof window === 'undefined') return false;
+// Cache em memória (sem persistência de negócio em cache em memória — PHP/MySQL é a única fonte oficial)
+const _memStore = new Map<string, any>();
+
+const memGetJson = <T = any>(key: string): T | null => {
+  if (!_memStore.has(key)) return null;
+  return _memStore.get(key) as T;
+};
+
+const memSetJson = (key: string, data: any): boolean => {
+  _memStore.set(key, data);
+  return true;
+};
+
+const memRemove = (key: string): void => {
+  _memStore.delete(key);
+};
+
+export const saveInMemoryCache = (key: string, data: any): boolean => memSetJson(key, data);
+
+export interface PortalPersistResult {
+  sucesso: boolean;
+  message?: string;
+}
+
+const persistirConfiguracaoPortalPhp = async (chave: string, valor: any): Promise<PortalPersistResult> => {
+  if (typeof window === 'undefined') return { sucesso: false, message: 'Ambiente sem navegador.' };
   try {
-    const serialized = typeof data === 'string' ? data : JSON.stringify(data);
-    localStorage.setItem(key, serialized);
-    return true;
-  } catch (err: any) {
-    console.warn(`[LocalStorage] Cota excedida ao salvar "${key}". Aplicando limpeza e compactação de contingência...`, err);
-
-    // 1. Limpar chaves legadas e caches pesados obsoletos
-    const legacyKeysToPurge = [
-      'cacuaco_protocols_data_v2',
-      'cacuaco_protocols_data_v1',
-      'cacuaco_direct_gallery_v1',
-      'cacuaco_content_approval_sms',
-      'cacuaco_editorial_history_v1'
-    ];
-    legacyKeysToPurge.forEach(k => {
-      try { localStorage.removeItem(k); } catch {}
-    });
-
-    // 2. Se for array, higienizar anexos e campos base64 > 500 bytes de cada item
-    try {
-      if (Array.isArray(data)) {
-        const sanitized = data.slice(0, 35).map(item => {
-          if (!item || typeof item !== 'object') return item;
-          const clone = { ...item };
-          if (clone.documentoPdf && clone.documentoPdf.dataUrl) {
-            clone.documentoPdf = { ...clone.documentoPdf, dataUrl: '' };
-          }
-          if (clone.documentoAnexo && clone.documentoAnexo.dataUrl) {
-            clone.documentoAnexo = { ...clone.documentoAnexo, dataUrl: '' };
-          }
-          if (clone.fichaOficialPdf && clone.fichaOficialPdf.dataUrl) {
-            clone.fichaOficialPdf = { ...clone.fichaOficialPdf, dataUrl: '' };
-          }
-          if (clone.dadosCriacaoEntidade?.documentoPdf?.dataUrl) {
-            clone.dadosCriacaoEntidade = {
-              ...clone.dadosCriacaoEntidade,
-              documentoPdf: { ...clone.dadosCriacaoEntidade.documentoPdf, dataUrl: '' }
-            };
-          }
-          if (Array.isArray(clone.anexos)) {
-            clone.anexos = clone.anexos.map((a: any) => (a && typeof a === 'object' ? { ...a, urlPreview: '', dataUrl: '' } : a));
-          }
-          if (typeof clone.image === 'string' && clone.image.length > 5000 && clone.image.startsWith('data:')) {
-            clone.image = '';
-          }
-          if (typeof clone.imageUrl === 'string' && clone.imageUrl.length > 5000 && clone.imageUrl.startsWith('data:')) {
-            clone.imageUrl = '';
-          }
-          return clone;
-        });
-
-        localStorage.setItem(key, JSON.stringify(sanitized));
-        return true;
-      }
-    } catch {}
-
-    // 3. Compactação extrema para os 10 itens mais recentes caso ainda persista
-    try {
-      if (Array.isArray(data)) {
-        const mini = data.slice(0, 10).map(item => {
-          if (!item || typeof item !== 'object') return item;
-          const clone = { ...item };
-          if (clone.documentoPdf) clone.documentoPdf = { ...clone.documentoPdf, dataUrl: '' };
-          if (clone.documentoAnexo) clone.documentoAnexo = { ...clone.documentoAnexo, dataUrl: '' };
-          if (clone.fichaOficialPdf) clone.fichaOficialPdf = { ...clone.fichaOficialPdf, dataUrl: '' };
-          if (Array.isArray(clone.anexos)) {
-            clone.anexos = clone.anexos.map((a: any) => (a && typeof a === 'object' ? { ...a, urlPreview: '', dataUrl: '' } : a));
-          }
-          return clone;
-        });
-        localStorage.setItem(key, JSON.stringify(mini));
-        return true;
-      }
-      localStorage.setItem(key, typeof data === 'string' ? data : JSON.stringify(data));
-      return true;
-    } catch (finalErr) {
-      console.warn(`[LocalStorage] Não foi possível persistir "${key}". Dados mantidos na memória da sessão para evitar crash.`);
-      return false;
+    const res = await apiSalvarConfiguracaoPortalChavePhp(chave, JSON.stringify(valor), 'texto_longo', true, 'portal');
+    if (!res?.sucesso) {
+      const msg = res?.message || `Falha ao guardar "${chave}" na base de dados MySQL.`;
+      console.error(`Erro ao persistir configuração portal '${chave}' no MySQL:`, msg);
+      return { sucesso: false, message: msg };
     }
+    return { sucesso: true };
+  } catch (err: any) {
+    const msg = err?.message || `Erro ao comunicar com o servidor ao guardar "${chave}".`;
+    console.error(`Erro ao persistir configuração portal '${chave}' no MySQL:`, err);
+    return { sucesso: false, message: msg };
   }
 };
 
-// Higienização preventiva de cota no arranque do navegador
-if (typeof window !== 'undefined') {
+export async function sincronizarConfiguracoesPortalPhp(): Promise<void> {
   try {
-    ['cacuaco_protocols_data_v2', 'cacuaco_protocols_data_v1', 'cacuaco_direct_gallery_v1'].forEach(k => {
-      try { localStorage.removeItem(k); } catch {}
-    });
+    const [cfgMap, membrosRes] = await Promise.all([
+      apiListarTodasConfiguracoesPortalPhp('portal').catch(() => ({} as Record<string, string>)),
+      apiListarMembrosPhp(true).catch(() => ({ data: [] as any[] }))
+    ]);
 
-    const comKey = 'cacuaco_comunicados_instituicao_direcao_v6';
-    const comRaw = localStorage.getItem(comKey);
-    if (comRaw && comRaw.length > 300000) {
-      try {
-        const parsed = JSON.parse(comRaw);
-        if (Array.isArray(parsed)) {
-          const sanitized = parsed.slice(0, 30).map((c: any) => {
-            if (c?.documentoPdf?.dataUrl && c.documentoPdf.dataUrl.length > 500) {
-              return { ...c, documentoPdf: { ...c.documentoPdf, dataUrl: '' } };
-            }
-            return c;
-          });
-          safeLocalStorageSet(comKey, sanitized);
-        }
-      } catch {
-        try { localStorage.removeItem(comKey); } catch {}
-      }
+    const parseJson = <T>(raw: string | undefined): T | null => {
+      if (!raw || typeof raw !== 'string') return null;
+      try { return JSON.parse(raw) as T; } catch { return null; }
+    };
+
+    const membrosData = Array.isArray(membrosRes?.data) ? membrosRes.data : [];
+    const principalMembro = membrosData.find((m: any) =>
+      String(m.cargo || '').toLowerCase().includes('administrador municipal') &&
+      !String(m.cargo || '').toLowerCase().includes('adjunt')
+    );
+    const adjuntosMembros = membrosData
+      .filter((m: any) => String(m.cargo || '').toLowerCase().includes('adjunt'))
+      .map((m: any, idx: number) => ({
+        id: String(m.id ?? idx + 1),
+        name: m.nome_completo || m.nome || '',
+        role: m.cargo || '',
+        bio: m.biografia || m.bio || '',
+        photo: sanitizarUrlImagem(m.foto_url || m.fotoUrl || '', '')
+      }));
+
+    const adminCfg = parseJson<AdministrationData>(cfgMap?.administracao);
+    if (adminCfg && typeof adminCfg === 'object') {
+      const normalizedAdmin: AdministrationData = {
+        administradorPrincipal: {
+          ...DEFAULT_ADMINISTRATION_DATA.administradorPrincipal,
+          ...(adminCfg.administradorPrincipal || {}),
+          photo: sanitizarUrlImagem(
+            adminCfg.administradorPrincipal?.photo || principalMembro?.foto_url || principalMembro?.fotoUrl || '',
+            ''
+          ),
+          eixos: Array.isArray(adminCfg.administradorPrincipal?.eixos)
+            ? adminCfg.administradorPrincipal.eixos
+            : DEFAULT_ADMINISTRATION_DATA.administradorPrincipal.eixos
+        },
+        adjuntos: Array.isArray(adminCfg.adjuntos)
+          ? adminCfg.adjuntos.map((a) => ({
+              ...a,
+              photo: sanitizarUrlImagem(a?.photo || '', '')
+            }))
+          : DEFAULT_ADMINISTRATION_DATA.adjuntos
+      };
+      memSetJson(MEM_KEY_ADMINISTRATION, normalizedAdmin);
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('municipal_administration_changed'));
+    } else if (membrosData.length > 0) {
+      const currentAdmin = getAdministrationData();
+      const merged: AdministrationData = {
+        administradorPrincipal: principalMembro ? {
+          ...currentAdmin.administradorPrincipal,
+          name: principalMembro.nome_completo || principalMembro.nome || currentAdmin.administradorPrincipal.name,
+          role: principalMembro.cargo || currentAdmin.administradorPrincipal.role,
+          bio: principalMembro.biografia || principalMembro.bio || currentAdmin.administradorPrincipal.bio,
+          photo: sanitizarUrlImagem(principalMembro.foto_url || principalMembro.fotoUrl || currentAdmin.administradorPrincipal.photo, '')
+        } : currentAdmin.administradorPrincipal,
+        adjuntos: adjuntosMembros.length > 0 ? adjuntosMembros : currentAdmin.adjuntos
+      };
+      memSetJson(MEM_KEY_ADMINISTRATION, merged);
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('municipal_administration_changed'));
+    }
+
+    const sobreCfg = parseJson<SobreData>(cfgMap?.sobre);
+    if (sobreCfg && typeof sobreCfg === 'object') {
+      memSetJson(MEM_KEY_SOBRE, sobreCfg);
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('municipal_sobre_changed'));
+    }
+
+    const contactosCfg = parseJson<ContactosData>(cfgMap?.contactos);
+    if (contactosCfg && typeof contactosCfg === 'object') {
+      memSetJson(MEM_KEY_CONTACTOS, contactosCfg);
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('municipal_contactos_changed'));
+    }
+
+    const alertasCfg = parseJson<ExtendedAlertItem[]>(cfgMap?.alertas);
+    if (Array.isArray(alertasCfg)) {
+      memSetJson(MEM_KEY_ALERTS, alertasCfg);
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('municipal_alerts_changed'));
+    }
+
+    const editorialCfg = parseJson<EditorialSettings>(cfgMap?.editorial);
+    if (editorialCfg && typeof editorialCfg === 'object') {
+      memSetJson(MEM_KEY_EDITORIAL_SETTINGS, editorialCfg);
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('municipal_editorial_settings_changed'));
+    }
+
+    const statsCfg = parseJson<MunicipalStatisticsConfig>(cfgMap?.estatisticas);
+    if (statsCfg && typeof statsCfg === 'object') {
+      memSetJson(MEM_KEY_STATISTICS_CONFIG, statsCfg);
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('municipal_statistics_changed'));
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('municipal_data_changed'));
     }
   } catch (err) {
-    console.warn('Aviso na higienização de cota inicial:', err);
+    console.warn('Aviso ao sincronizar configurações do portal via PHP:', err);
   }
 }
 
-// Extensão dos tipos de notícias para suportar tempo de exibição, urgências e fluxo de encaminhamento das Direções ao Gestor de Conteúdo
 export interface ExtendedNewsItem extends NewsItem {
-  status?: 'Rascunho' | 'Em Revisão' | 'Aprovada' | 'Publicado' | 'Arquivada' | 'Expirado' | 'Rejeitado';
-  submetidoPor?: string;
-  submetidoPorCargo?: string;
-  submetidoPorDirecao?: string;
-  submetidoPorInstituicao?: string;
+  content: string;
+  author?: string;
+  status?: 'Publicado' | 'Rascunho' | 'Pendente' | 'Pendente Aprovação' | 'Rejeitado' | string;
+  views?: number;
+  featured?: boolean;
+  imageUrl?: string;
+  publishedAt?: string;
+  expiresAt?: string;
+  displayDurationHours?: number;
+  displayDurationLabel?: string;
   origemDirecaoId?: string;
   origemDirecaoNome?: string;
-  instituicaoDesignada?: string;
-  dataSubmissao?: string;
+  submetidoPorInstituicao?: string;
   aprovadoPor?: string;
   dataAprovacao?: string;
-  observacaoRevisao?: string;
-  motivoRejeicaoOuAjuste?: string;
-  displayDurationHours?: number; // 0 = Sem Limite
-  expiresAt?: string; // ISO date format string
-  displayDurationLabel?: string; // Ex: "24 Horas", "3 Dias", "7 Dias", "30 Dias", "Permanente"
-  isUrgent?: boolean;
+  motivoRejeicao?: string;
+  criadoPorNome?: string;
+  criadoPorCargo?: string;
+  [key: string]: any;
 }
 
 export interface ExtendedAlertItem extends AlertItem {
-  displayDurationHours?: number;
+  description?: string;
+  severity?: 'alta' | 'media' | 'baixa' | 'info' | 'warning' | 'urgent' | string;
+  status?: 'Ativo' | 'Inativo' | 'Expirado' | string;
+  publishedAt?: string;
   expiresAt?: string;
+  displayDurationHours?: number;
   displayDurationLabel?: string;
-  status?: 'Ativo' | 'Expirado';
+  origemDirecaoId?: string;
+  origemDirecaoNome?: string;
+  criadoPorNome?: string;
+  [key: string]: any;
 }
 
 export interface Escola {
@@ -337,363 +370,10 @@ export interface Escola {
   status?: 'Ativa' | 'Em Obras' | 'Inativa';
 }
 
-export const ESCOLAS_INICIAIS: Escola[] = [
-  {
-    id: 'escola-itttic',
-    nome: 'Instituto Técnico de Telecomunicação e Tecnologia de Informação de Cacuaco (ITTTIC)',
-    tipo_gestao: 'publica',
-    nivel_ensino: 'medio',
-    turnos: ['Manhã', 'Tarde', 'Pós-Laboral'],
-    localizacao: {
-      distrito: 'Sede',
-      bairro: 'Vila Sede',
-      rua: 'Avenida das Telecomunicações e Tecnologia, Cacuaco'
-    },
-    director: {
-      cargo: 'Director Geral',
-      nome: 'Custódio Martins',
-      foto: '/IMG-20260703-WA0032.jpg'
-    },
-    responsavelNome: 'Custódio Martins',
-    responsavelCargo: 'Director Geral',
-    coordenadores: [
-      { 
-        cargo: 'Director Geral', 
-        nome: 'Custódio Martins', 
-        estado: 'Em Exercício de Funções',
-        foto: '/IMG-20260703-WA0032.jpg'
-      }
-    ],
-    cursos: [
-      'Técnico de Telecomunicações',
-      'Técnico de Informática e Sistemas',
-      'Técnico de Eletrónica e Telecomunicações'
-    ],
-    infraestruturas: [
-      'Salas de Aula com Boa Iluminação',
-      'Laboratório de Informática e Redes',
-      'Rampa de Acessibilidade na Infraestrutura',
-      'Oficina Técnica de Eletrónica',
-      'Biblioteca Escolar e Sala de Estudo'
-    ],
-    estatisticas: {
-      alunos_qtd: 850,
-      funcionarios_qtd: 38,
-      salas_qtd: 16
-    },
-    contactos: {
-      telefone: '+244 923 889 001',
-      email: 'custodio.martins@itttic.edu.ao',
-      horario_atendimento: '07:30 - 20:30 (Segunda a Sexta-feira)'
-    },
-    imagens: [
-      '/IMG-20260703-WA0032.jpg',
-      '/escola_visita_1783077261303.jpg',
-      '/escola_moderna_1783077275597.jpg'
-    ]
-  },
-  {
-    id: 'escola-dombosco',
-    nome: 'Escola Comparticipada Dom Bosco — Cacuaco',
-    tipo_gestao: 'comparticipada',
-    nivel_ensino: 'secundario',
-    turnos: ['Manhã', 'Tarde'],
-    localizacao: {
-      distrito: 'Sede',
-      bairro: 'Bairro Kicolo',
-      rua: 'Rua das Missões Dom Bosco, Cacuaco'
-    },
-    director: {
-      cargo: 'Director Pedagógico',
-      nome: 'Irmão Mário Silva'
-    },
-    responsavelNome: 'Irmão Mário Silva',
-    responsavelCargo: 'Director Pedagógico',
-    proprietarioNome: 'Congregação Salesiana Dom Bosco',
-    coordenadores: [
-      { cargo: 'Director Pedagógico', nome: 'Irmão Mário Silva', estado: 'Em Exercício de Funções' }
-    ],
-    cursos: [
-      'Ensino Geral Primário (1ª à 6ª Classe)',
-      'Ensino Geral Secundário — I Ciclo (7ª à 9ª Classe)',
-      'Formação Humana e Apoio Pré-Vocacional'
-    ],
-    infraestruturas: [
-      '18 Salas de Aula Mistas Climatizadas',
-      'Oficina Polivalente de Artes e Ofícios',
-      'Quadra Polidesportiva Comunitária',
-      'Refeitório e Centro de Apoio Social'
-    ],
-    estatisticas: {
-      alunos_qtd: 1420,
-      funcionarios_qtd: 42,
-      salas_qtd: 18
-    },
-    contactos: {
-      telefone: '+244 923 881 204',
-      email: 'dombosco.cacuaco@comparticipadas.edu.ao',
-      horario_atendimento: '07:30 - 17:30 (Segunda a Sexta-feira)'
-    }
-  },
-  {
-    id: 'escola-santoantonio',
-    nome: 'Escola Comparticipada Santo António dos Mulenvos',
-    tipo_gestao: 'comparticipada',
-    nivel_ensino: 'primario',
-    turnos: ['Manhã', 'Tarde'],
-    localizacao: {
-      distrito: 'Mulenvos',
-      bairro: 'Mulenvos Centro',
-      rua: 'Estrada Principal dos Mulenvos'
-    },
-    director: {
-      cargo: 'Director / Coordenador',
-      nome: 'Pe. Joaquim Tavares'
-    },
-    responsavelNome: 'Pe. Joaquim Tavares',
-    responsavelCargo: 'Director / Coordenador',
-    proprietarioNome: 'Paróquia de Santo António dos Mulenvos',
-    coordenadores: [
-      { cargo: 'Director / Coordenador', nome: 'Pe. Joaquim Tavares', estado: 'Em Exercício de Funções' }
-    ],
-    cursos: [
-      'Ensino Primário Geral (1ª à 6ª Classe)',
-      'Programa Múltiplo de Alfabetização de Adultos'
-    ],
-    infraestruturas: [
-      '12 Salas de Aula Operacionais',
-      'Biblioteca Escolar Infanto-Juvenil',
-      'Parque Infantil e Campo de Jogos'
-    ],
-    estatisticas: {
-      alunos_qtd: 890,
-      funcionarios_qtd: 26,
-      salas_qtd: 12
-    },
-    contactos: {
-      telefone: '+244 912 770 341',
-      email: 'santoantonio.funda@comparticipadas.edu.ao',
-      horario_atendimento: '07:30 - 16:30 (Segunda a Sexta-feira)'
-    }
-  },
-  {
-    id: 'escola-sacrinor',
-    nome: 'Colégio Sacrinor',
-    tipo_gestao: 'privada',
-    nivel_ensino: 'medio',
-    turnos: ['Manhã', 'Tarde'],
-    localizacao: {
-      distrito: 'Sede',
-      bairro: 'Estrada de Cacuaco',
-      rua: 'Estrada de Cacuaco, Próximo ao Desvio'
-    },
-    director: {
-      cargo: 'Director Geral / Promotor',
-      nome: 'Prof. António Sacrinor'
-    },
-    responsavelNome: 'Prof. António Sacrinor',
-    responsavelCargo: 'Director Geral / Promotor',
-    proprietarioNome: 'Grupo Educacional Sacrinor',
-    coordenadores: [
-      { cargo: 'Director Geral / Promotor', nome: 'Prof. António Sacrinor', estado: 'Em Exercício de Funções' }
-    ],
-    cursos: [
-      'Ensino Geral Primário (1ª à 6ª Classe)',
-      'Ensino Geral Secundário (I Ciclo)',
-      'Ensino Médio — Ciências Físicas e Biológicas',
-      'Ensino Médio — Ciências Económico-Jurídicas'
-    ],
-    infraestruturas: [
-      'Salas de Aula Climatizadas',
-      'Biblioteca de Apoio Escolar',
-      'Laboratório de Ciências Básicas',
-      'Pátio Desportivo de Recreio'
-    ],
-    estatisticas: {
-      alunos_qtd: 650,
-      funcionarios_qtd: 24,
-      salas_qtd: 12
-    },
-    contactos: {
-      telefone: '+244 923 512 809',
-      email: 'secretaria.sacrinor@gmail.com',
-      horario_atendimento: 'Seg. a Sex. das 07:30 às 17:30 | Sáb. das 07:30 às 12:30'
-    }
-  },
-  {
-    id: 'escola-impc',
-    nome: 'Instituto Médio Politécnico de Cacuaco (IMPC)',
-    tipo_gestao: 'publica',
-    nivel_ensino: 'medio',
-    turnos: ['Manhã', 'Tarde', 'Pós-Laboral'],
-    localizacao: {
-      distrito: 'Sede',
-      bairro: 'Vila Sede',
-      rua: 'Rua Principal do IMPC'
-    },
-    director: {
-      cargo: 'Director Geral',
-      nome: 'Manuel Domingos'
-    },
-    responsavelNome: 'Manuel Domingos',
-    responsavelCargo: 'Director Geral',
-    coordenadores: [
-      { cargo: 'Director Geral', nome: 'Manuel Domingos', estado: 'Em Exercício de Funções' }
-    ],
-    cursos: [
-      'Curso Técnico de Informática de Gestão',
-      'Curso Técnico de Construção Civil',
-      'Curso Técnico de Instalações Elétricas',
-      'Curso Técnico de Contabilidade e Gestão'
-    ],
-    infraestruturas: [
-      '24 Salas de Aula Amplas',
-      '3 Laboratórios de Informática Equipados',
-      'Oficina de Práticas de Eletricidade',
-      'Oficina de Construção e Topografia',
-      'Biblioteca Científica Dr. António Agostinho Neto',
-      'Anfiteatro Multiusos para 200 Pessoas'
-    ],
-    estatisticas: {
-      alunos_qtd: 1980,
-      funcionarios_qtd: 64,
-      salas_qtd: 24
-    },
-    contactos: {
-      telefone: '+244 923 456 901',
-      email: 'impcacuaco@edu.cacuaco.gov.ao',
-      horario_atendimento: '07:30 - 21:00 (Período Diurno e Pós-Laboral)'
-    }
-  },
-  {
-    id: 'escola-henriques',
-    nome: 'Colégio Henriques — Unidade Cacuaco',
-    tipo_gestao: 'privada',
-    nivel_ensino: 'medio',
-    turnos: ['Manhã', 'Tarde'],
-    localizacao: {
-      distrito: 'Sede',
-      bairro: 'CEDENC',
-      rua: 'Instalações do Centro de Desenvolvimento e Negócios de Cacuaco (CEDENC)'
-    },
-    director: {
-      cargo: 'Dono / Director Geral',
-      nome: 'Dr. Henriques Mateus'
-    },
-    responsavelNome: 'Dr. Henriques Mateus',
-    responsavelCargo: 'Dono / Director Geral',
-    proprietarioNome: 'Dr. Henriques Mateus (Colégio Henriques)',
-    coordenadores: [
-      { cargo: 'Dono / Director Geral', nome: 'Dr. Henriques Mateus', estado: 'Em Exercício de Funções' }
-    ],
-    cursos: [
-      'Ensino Geral Primário (1ª à 6ª Classe)',
-      'Ensino Geral Secundário (I Ciclo)',
-      'Ensino Médio — Ciências Económico-Jurídicas',
-      'Ensino Médio — Ciências Físicas e Biológicas'
-    ],
-    infraestruturas: [
-      'Salas de Aula Climatizadas',
-      'Sala de Vídeo e Multimédia',
-      'Área de Convenções Integrada no CEDENC'
-    ],
-    estatisticas: {
-      alunos_qtd: 420,
-      funcionarios_qtd: 18,
-      salas_qtd: 8
-    },
-    contactos: {
-      telefone: '+244 912 300 112',
-      email: 'unidade.cacuaco@colegiohenriques.ao',
-      horario_atendimento: 'Seg. a Sex. das 07:00 às 18:30 | Sáb. das 07:00 às 12:00'
-    }
-  },
-  {
-    id: 'escola-cakoyi',
-    nome: 'Colégio Cakoyi',
-    tipo_gestao: 'privada',
-    nivel_ensino: 'secundario',
-    turnos: ['Manhã', 'Tarde'],
-    localizacao: {
-      distrito: 'Mulenvos de Baixo',
-      bairro: 'Bairro Paraíso',
-      rua: 'Zona Residencial do Bairro Paraíso, Mulenvos'
-    },
-    director: {
-      cargo: 'Directora / Proprietária',
-      nome: 'Prof.ª Domingas Cakoyi'
-    },
-    responsavelNome: 'Prof.ª Domingas Cakoyi',
-    responsavelCargo: 'Directora / Proprietária',
-    proprietarioNome: 'Prof.ª Domingas Cakoyi',
-    coordenadores: [
-      { cargo: 'Directora / Proprietária', nome: 'Prof.ª Domingas Cakoyi', estado: 'Em Exercício de Funções' }
-    ],
-    cursos: [
-      'Ensino Geral Primário (1ª à 6ª Classe)',
-      'Ensino Geral Secundário — I Ciclo (7ª à 9ª Classe)'
-    ],
-    infraestruturas: [
-      'Salas de Aula Ativas para Ensino Regular',
-      'Gabinete de Apoio e Orientação Pedagógica',
-      'Pátio de Recreação ao Ar Livre'
-    ],
-    estatisticas: {
-      alunos_qtd: 380,
-      funcionarios_qtd: 14,
-      salas_qtd: 6
-    },
-    contactos: {
-      telefone: '+244 931 445 092',
-      email: 'colegiocakoyi@gmail.com',
-      horario_atendimento: 'Segunda a Sexta-feira, das 08:00 às 17:30'
-    }
-  },
-  {
-    id: 'escola-euclasio',
-    nome: 'Instituto Técnico Privado de Saúde Euclásio',
-    tipo_gestao: 'privada',
-    nivel_ensino: 'medio',
-    turnos: ['Manhã', 'Tarde', 'Pós-Laboral'],
-    localizacao: {
-      distrito: 'Kicolo',
-      bairro: 'Kicolo Centro',
-      rua: 'Estrada de Cacuaco, Km 14'
-    },
-    director: {
-      cargo: 'Dono / Director Geral',
-      nome: 'Dr. Euclásio Domingos'
-    },
-    responsavelNome: 'Dr. Euclásio Domingos',
-    responsavelCargo: 'Dono / Director Geral',
-    proprietarioNome: 'Dr. Euclásio Domingos (Instituto Euclásio)',
-    coordenadores: [
-      { cargo: 'Dono / Director Geral', nome: 'Dr. Euclásio Domingos', estado: 'Em Exercício de Funções' }
-    ],
-    cursos: [
-      'Técnico de Enfermagem Geral',
-      'Técnico de Enfermagem e Análises Clínicas'
-    ],
-    infraestruturas: [
-      'Salas de Aula Climatizadas',
-      'Laboratório de Enfermagem',
-      'Biblioteca Técnica'
-    ],
-    estatisticas: {
-      alunos_qtd: 740,
-      funcionarios_qtd: 29,
-      salas_qtd: 10
-    },
-    contactos: {
-      telefone: '+244 945 220 334',
-      email: 'euclasio.saude@cacuaco.edu.ao',
-      horario_atendimento: 'Segunda a Sexta-feira, das 07:30 às 17:30'
-    }
-  }
-];
+export const ESCOLAS_INICIAIS: Escola[] = [];
 
-const LOCALSTORAGE_KEY_SCHOOLS = 'cacuaco_escolas_prod_v1';
-const LOCALSTORAGE_KEY_INSTITUICOES = 'cacuaco_instituicoes_prod_v1';
+const MEM_KEY_SCHOOLS = 'cacuaco_escolas_prod_v1';
+const MEM_KEY_INSTITUICOES = 'cacuaco_instituicoes_prod_v1';
 
 import { InstituicaoMunicipal } from '../types';
 
@@ -712,49 +392,21 @@ import { InstituicaoMunicipal } from '../types';
 */
 export const INSTITUICOES_INICIAIS: InstituicaoMunicipal[] = [];
 
-export const getDefaultCategoryPhotos = (cat?: string): [string, string, string] => {
-  switch (cat) {
-    case 'escola':
-      return [
-        '/escola_moderna_1783077275597.jpg',
-        '/escola_ndala_muleba_1783077246437.jpg',
-        '/escola_visita_1783077261303.jpg'
-      ];
-    case 'hospital':
-    case 'centro_saude':
-    case 'posto_saude':
-      return [
-        '/hospital_geral_cacuaco_1783077288761.jpg',
-        '/hospital_geral_cacuaco_1783077288761.jpg',
-        '/hospital_geral_cacuaco_1783077288761.jpg'
-      ];
-    case 'cantina':
-    case 'igreja':
-    case 'pesca':
-    case 'energia':
-    case 'ende':
-    case 'mercado':
-    case 'armazem':
-    default:
-      return [
-        '/IMG-20260703-WA0032.jpg',
-        '/cacuaco_sede_banner_1790785538665.jpg',
-        '/adm_cacuaco_wide_hero_1790785522710.jpg'
-      ];
-  }
+export const getDefaultCategoryPhotos = (_cat?: string): [string, string, string] => {
+  return ['', '', ''];
 };
 
-export const sincronizarInstituicoesComFirestore = async (): Promise<InstituicaoMunicipal[]> => {
+export const sincronizarInstituicoesComMySQL = async (): Promise<InstituicaoMunicipal[]> => {
   try {
     const list = await apiListarInstituicoes();
     if (Array.isArray(list) && list.length > 0) {
-      localStorage.setItem(LOCALSTORAGE_KEY_INSTITUICOES, JSON.stringify(list));
+      memSetJson(MEM_KEY_INSTITUICOES, list);
       window.dispatchEvent(new Event('municipal_instituicoes_changed'));
 
       const escolas = list.filter((i: any) => i.categoria === 'escola' || (i.area_setorial && i.area_setorial.toLowerCase().includes('educa')));
       if (escolas.length > 0) {
         const mappedEscolas = escolas.map(normalizeEscola);
-        localStorage.setItem(LOCALSTORAGE_KEY_SCHOOLS, JSON.stringify(mappedEscolas));
+        memSetJson(MEM_KEY_SCHOOLS, mappedEscolas);
         window.dispatchEvent(new Event('municipal_schools_changed'));
       }
 
@@ -762,18 +414,17 @@ export const sincronizarInstituicoesComFirestore = async (): Promise<Instituicao
       const healthInsts = list.filter((i: any) => i.categoria === 'hospital' || i.categoria === 'centro_saude' || i.categoria === 'posto_saude' || (i.area_setorial && i.area_setorial.toLowerCase().includes('saúd')));
       if (healthInsts.length > 0) {
         const mappedHealth = healthInsts.map(normalizeHealthFacility);
-        localStorage.setItem(LOCALSTORAGE_KEY_HEALTH_FACILITIES, JSON.stringify(mappedHealth));
+        memSetJson(MEM_KEY_HEALTH_FACILITIES, mappedHealth);
         window.dispatchEvent(new Event('municipal_health_changed'));
       }
       return list;
     }
   } catch (err) {
-    console.warn('Incapaz de sincronizar instituições com Firestore:', err);
+    console.warn('Incapaz de sincronizar instituições com MySQL:', err);
   }
   return getStoredInstituicoes();
 };
 
-export const sincronizarInstituicoesComMySQL = sincronizarInstituicoesComFirestore;
 
 // In-Memory Caches para performance extrema (0ms render ao trocar de abas)
 let _memoryCachedInstituicoes: InstituicaoMunicipal[] | null = null;
@@ -789,7 +440,7 @@ export const invalidateMunicipalStoreCache = (): void => {
 };
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('storage', invalidateMunicipalStoreCache);
+  // Cache em memória — sem listeners de localStorage
   window.addEventListener('municipal_instituicoes_changed', () => { _memoryCachedInstituicoes = null; _memoryCachedSchools = null; _memoryCachedHealth = null; });
   window.addEventListener('municipal_schools_changed', () => { _memoryCachedSchools = null; });
   window.addEventListener('cacuaco_hero_slides_changed', () => { _memoryCachedHeroSlides = null; });
@@ -810,7 +461,7 @@ export const getStoredInstituicoes = (): InstituicaoMunicipal[] => {
   };
 
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_INSTITUICOES);
+    const stored = (_memStore.has(MEM_KEY_INSTITUICOES) ? JSON.stringify(_memStore.get(MEM_KEY_INSTITUICOES)) : null);
     if (stored) {
       const parsed = JSON.parse(stored);
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -823,48 +474,7 @@ export const getStoredInstituicoes = (): InstituicaoMunicipal[] => {
     console.error('Erro ao ler instituições unificadas:', err);
   }
 
-  const initialList: InstituicaoMunicipal[] = ESCOLAS_INICIAIS.map(e => ({
-    id: e.id,
-    categoria: 'escola',
-    nome: e.nome,
-    sigla: e.nome.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 8),
-    tipo_gestao: e.tipo_gestao || 'publica',
-    nivel_ensino_ou_especialidade: e.nivel_ensino || 'Ensino Geral',
-    area_setorial: 'Educação',
-    localizacao: e.localizacao,
-    distrito: e.localizacao.distrito,
-    bairro: e.localizacao.bairro,
-    rua: e.localizacao.rua,
-    coordenadores: (e.coordenadores || []).map(c => ({
-      cargo: c.cargo || 'Director Geral',
-      nome: c.nome || e.director?.nome || e.responsavelNome || 'Director da Instituição',
-      estado: c.estado || 'Em Exercício de Funções',
-      foto: c.foto
-    })),
-    director: e.director ? {
-      nome: e.director.nome,
-      cargo: e.director.cargo,
-      fotoUrl: e.director.fotoUrl,
-      foto: e.director.foto
-    } : undefined,
-    responsavelNome: e.responsavelNome || e.director?.nome || e.coordenadores?.[0]?.nome,
-    responsavelCargo: e.responsavelCargo || e.director?.cargo || e.coordenadores?.[0]?.cargo,
-    proprietarioNome: e.proprietarioNome,
-    contactos: e.contactos,
-    cursos_ou_servicos: e.cursos || [],
-    infraestruturas: e.infraestruturas || [],
-    estatisticas: {
-      utentes_alunos_qtd: e.estatisticas.alunos_qtd,
-      funcionarios_qtd: e.estatisticas.funcionarios_qtd,
-      salas_ou_leitos_qtd: e.estatisticas.salas_qtd
-    },
-    foto_url: e.foto_url,
-    imagens: e.imagens || [],
-    status_operacional: e.status || 'Ativa',
-    approval_status: 'Publicado'
-  }));
-
-  const fallback = sanitizeImages(initialList.length > 0 ? initialList : INSTITUICOES_INICIAIS);
+  const fallback = sanitizeImages(INSTITUICOES_INICIAIS);
   _memoryCachedInstituicoes = fallback;
   return fallback;
 };
@@ -875,7 +485,7 @@ export const saveInstituicoesList = (list: InstituicaoMunicipal[]): void => {
   const newMap = new Map(list.map(i => [i.id, i]));
 
   const notifyWriteResult = (res: { success?: boolean; message?: string } | undefined, operacao: string) => {
-    if (isPhpBackendActive() && res && res.success === false) {
+    if (res && res.success === false) {
       console.warn(`Falha ao ${operacao} instituição na API PHP:`, res.message);
       window.dispatchEvent(new CustomEvent('municipal_api_error', {
         detail: { modulo: 'instituicoes', message: res.message || `Falha ao ${operacao} instituição no servidor.` }
@@ -937,7 +547,7 @@ export const saveInstituicoesList = (list: InstituicaoMunicipal[]): void => {
 
   try {
     _memoryCachedInstituicoes = list;
-    safeLocalStorageSet(LOCALSTORAGE_KEY_INSTITUICOES, list);
+    memSetJson(MEM_KEY_INSTITUICOES, list);
     window.dispatchEvent(new Event('municipal_instituicoes_changed'));
 
     // Atualiza também a cache de escolas se necessário
@@ -951,11 +561,6 @@ export const saveInstituicoesList = (list: InstituicaoMunicipal[]): void => {
 };
 
 export const normalizeEscola = (raw: any): Escola => {
-  const defaultPhotos = [
-    '/escola_moderna_1783077275597.jpg',
-    '/escola_ndala_muleba_1783077246437.jpg'
-  ];
-
   let rawNivel = (raw.nivel_ensino || raw.nivel_ensino_ou_especialidade || 'medio').toString().toLowerCase();
   let nivel: 'primario' | 'secundario' | 'medio' = 'medio';
   if (rawNivel.includes('primar') || rawNivel.includes('inici') || rawNivel.includes('1ª') || rawNivel.includes('básic') || rawNivel.includes('basic')) {
@@ -966,22 +571,22 @@ export const normalizeEscola = (raw: any): Escola => {
     nivel = 'medio';
   }
 
-  const rawDistrito = raw.localizacao?.distrito || raw.distrito || 'Sede';
-  const rawBairro = raw.localizacao?.bairro || raw.bairro || 'Vila Sede';
-  const rawRua = raw.localizacao?.rua || raw.rua || 'Avenida Principal';
+  const rawDistrito = raw.localizacao?.distrito || raw.distrito || '';
+  const rawBairro = raw.localizacao?.bairro || raw.bairro || '';
+  const rawRua = raw.localizacao?.rua || raw.rua || '';
 
   let rawCursos = raw.cursos || raw.cursos_ou_servicos || [];
   if (typeof rawCursos === 'string') {
     rawCursos = rawCursos.split(',').map((c: string) => c.trim()).filter(Boolean);
-  } else if (!Array.isArray(rawCursos) || rawCursos.length === 0) {
-    rawCursos = ['Ensino Geral e Curricular Oficial'];
+  } else if (!Array.isArray(rawCursos)) {
+    rawCursos = [];
   }
 
   let rawInfra = raw.infraestruturas || [];
   if (typeof rawInfra === 'string') {
     rawInfra = rawInfra.split(',').map((i: string) => i.trim()).filter(Boolean);
-  } else if (!Array.isArray(rawInfra) || rawInfra.length === 0) {
-    rawInfra = ['Salas de Aula Climatizadas', 'Instalações Sanitárias'];
+  } else if (!Array.isArray(rawInfra)) {
+    rawInfra = [];
   }
 
   let imgs = Array.isArray(raw.imagens) && raw.imagens.length > 0 ? [...raw.imagens] : [];
@@ -1005,7 +610,7 @@ export const normalizeEscola = (raw: any): Escola => {
     raw.responsavelCargo ||
     raw.responsavel_cargo ||
     (Array.isArray(raw.coordenadores) && raw.coordenadores[0]?.cargo ? raw.coordenadores[0].cargo : '') ||
-    'Director Geral';
+    '';
 
   const rawDirectorFoto = sanitizarUrlImagem(
     raw.director?.fotoUrl ||
@@ -1019,29 +624,29 @@ export const normalizeEscola = (raw: any): Escola => {
   const coordRaw = Array.isArray(raw.coordenadores) && raw.coordenadores.length > 0
     ? raw.coordenadores.map((c: any, idx: number) => ({
         ...c,
-        cargo: c.cargo || rawDirectorCargo || 'Director Geral',
-        nome: c.nome || (idx === 0 && rawDirectorNome ? rawDirectorNome : 'Director da Instituição'),
-        estado: c.estado || 'Em Exercício de Funções',
+        cargo: c.cargo || rawDirectorCargo || '',
+        nome: c.nome || (idx === 0 ? rawDirectorNome : ''),
+        estado: c.estado || '',
         foto: c.foto || rawDirectorFoto
       }))
-    : [
+    : (rawDirectorNome || rawDirectorCargo || rawDirectorFoto ? [
         {
-          cargo: rawDirectorCargo || 'Director Geral',
-          nome: rawDirectorNome || 'Director da Instituição',
-          estado: 'Em Exercício de Funções',
+          cargo: rawDirectorCargo || '',
+          nome: rawDirectorNome || '',
+          estado: '',
           foto: rawDirectorFoto
         }
-      ];
+      ] : []);
 
-  const resolvedDirectorNome = rawDirectorNome || coordRaw[0]?.nome || 'Director da Instituição';
-  const resolvedDirectorCargo = rawDirectorCargo || coordRaw[0]?.cargo || 'Director Geral';
+  const resolvedDirectorNome = rawDirectorNome || coordRaw[0]?.nome || '';
+  const resolvedDirectorCargo = rawDirectorCargo || coordRaw[0]?.cargo || '';
 
   return {
     id: String(raw.id || 'escola-' + Date.now()),
-    nome: raw.nome || 'Escola Municipal de Cacuaco',
+    nome: raw.nome || '',
     tipo_gestao: raw.tipo_gestao === 'privada' ? 'privada' : raw.tipo_gestao === 'comparticipada' ? 'comparticipada' : 'publica',
     nivel_ensino: nivel,
-    turnos: Array.isArray(raw.turnos) && raw.turnos.length > 0 ? raw.turnos : ['Manhã', 'Tarde'],
+    turnos: Array.isArray(raw.turnos) ? raw.turnos : [],
     localizacao: {
       distrito: rawDistrito,
       bairro: rawBairro,
@@ -1061,14 +666,14 @@ export const normalizeEscola = (raw: any): Escola => {
     cursos: rawCursos,
     infraestruturas: rawInfra,
     estatisticas: {
-      alunos_qtd: Number(raw.estatisticas?.alunos_qtd ?? raw.estatisticas?.utentes_alunos_qtd ?? raw.alunos_qtd) || 500,
-      funcionarios_qtd: Number(raw.estatisticas?.funcionarios_qtd ?? raw.funcionarios_qtd) || 24,
-      salas_qtd: Number(raw.estatisticas?.salas_qtd ?? raw.estatisticas?.salas_ou_leitos_qtd ?? raw.salas_qtd) || 12
+      alunos_qtd: Number(raw.estatisticas?.alunos_qtd ?? raw.estatisticas?.utentes_alunos_qtd ?? raw.alunos_qtd) || 0,
+      funcionarios_qtd: Number(raw.estatisticas?.funcionarios_qtd ?? raw.funcionarios_qtd) || 0,
+      salas_qtd: Number(raw.estatisticas?.salas_qtd ?? raw.estatisticas?.salas_ou_leitos_qtd ?? raw.salas_qtd) || 0
     },
     contactos: {
-      telefone: raw.contactos?.telefone || raw.telefone || '+244 923 000 000',
-      email: raw.contactos?.email || raw.email || `${(raw.nome || 'escola').toLowerCase().replace(/[^a-z0-9]/g, '')}@edu.cacuaco.gov.ao`,
-      horario_atendimento: raw.contactos?.horario_atendimento || raw.horario_atendimento || '07:30 - 17:30 (Segunda a Sexta)'
+      telefone: raw.contactos?.telefone || raw.telefone || '',
+      email: raw.contactos?.email || raw.email || '',
+      horario_atendimento: raw.contactos?.horario_atendimento || raw.horario_atendimento || ''
     },
     foto_url: raw.foto_url || imgs[0],
     imagens: imgs,
@@ -1083,12 +688,9 @@ export const getStoredSchools = (): Escola[] => {
 
   const map = new Map<string, Escola>();
 
-  // 1. ESCOLAS_INICIAIS
-  ESCOLAS_INICIAIS.forEach(e => map.set(e.id, normalizeEscola(e)));
-
   // 2. Stored Schools
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_SCHOOLS);
+    const stored = (_memStore.has(MEM_KEY_SCHOOLS) ? JSON.stringify(_memStore.get(MEM_KEY_SCHOOLS)) : null);
     if (stored) {
       const parsed = JSON.parse(stored);
       if (Array.isArray(parsed)) {
@@ -1109,8 +711,7 @@ export const getStoredSchools = (): Escola[] => {
     });
   } catch {}
 
-  const merged = Array.from(map.values());
-  const finalSchools = merged.length > 0 ? merged : ESCOLAS_INICIAIS.map(normalizeEscola);
+  const finalSchools = Array.from(map.values());
   _memoryCachedSchools = finalSchools;
   return finalSchools;
 };
@@ -1165,7 +766,7 @@ export const saveSchoolsList = (list: Escola[]): void => {
 
   try {
     _memoryCachedSchools = list;
-    safeLocalStorageSet(LOCALSTORAGE_KEY_SCHOOLS, list);
+    memSetJson(MEM_KEY_SCHOOLS, list);
     window.dispatchEvent(new Event('municipal_schools_changed'));
   } catch (err) {
     console.error('Erro ao guardar escolas:', err);
@@ -1176,244 +777,11 @@ export const saveSchoolsList = (list: Escola[]): void => {
 // REDE DE SAÚDE MUNICIPAL (HOSPITAIS, POSTOS E CENTROS DE SAÚDE)
 // ============================================================================
 
-export const INITIAL_HEALTH_FACILITIES: HealthFacility[] = [
-  {
-    id: 'health-municipal',
-    name: 'Hospital Municipal de Cacuaco',
-    type: 'publica',
-    category: 'Hospital Geral / Municipal',
-    rating: 5.0,
-    statusText: 'Aberto 24 Horas',
-    location: {
-      district: 'Sede',
-      neighborhood: 'Vila Sede',
-      street: 'Estrada de Cacuaco'
-    },
-    doctors: [
-      { role: 'Corpo Médico Residente', count: 25 },
-      { role: 'Enfermeiros Licenciados', count: 80 },
-      { role: 'Técnicos de Diagnóstico', count: 18 }
-    ],
-    services: [
-      'Serviço de Urgências 24h',
-      'Pediatria e Nutrição Especializada',
-      'Maternidade e Partos Urgentes',
-      'Consultas de Medicina Geral',
-      'Serviço de Imagiologia (Raio-X e Ecografia)',
-      'Laboratório de Análises Clínicas Geral'
-    ],
-    infrastructures: [
-      'Banco de Urgência Adulto e Infantil',
-      'Bloco Operatório Funcional',
-      'Sala de Partos Climatizada',
-      'Farmácia Hospitalar Pública',
-      'Gerador de Emergência Industrial'
-    ],
-    statistics: {
-      bedsCount: 150,
-      dailyConsultations: 300,
-      doctorsCount: 25,
-      nursesCount: 80
-    },
-    directorNome: 'Dr. Afonso Kiala',
-    directorCargo: 'Director Clínico Geral',
-    contacts: {
-      phone: '+244 923 707 101',
-      email: 'hm.cacuaco@minsa.gov.ao',
-      hours: 'Atendimento Permanente (24 Horas / 7 Dias)'
-    }
-  },
-  {
-    id: 'health-funda',
-    name: 'Centro de Saúde de Referência dos Mulenvos',
-    type: 'publica',
-    category: 'Centro de Saúde de Referência',
-    rating: 4.8,
-    statusText: 'Urgências 24h (Seg. a Sáb.)',
-    location: {
-      district: 'Mulenvos',
-      neighborhood: 'Bairro dos Mulenvos Centro',
-      street: 'Estrada Principal dos Mulenvos, Cacuaco'
-    },
-    doctors: [
-      { role: 'Corpo de Especialistas', count: 12 },
-      { role: 'Equipa de Enfermagem Geral', count: 35 },
-      { role: 'Corpo Técnico Auxiliar', count: 15 }
-    ],
-    services: [
-      'Banco de Urgências de Proximidade',
-      'Medicina Geral e Enfermagem',
-      'Consultas de Maternidade e Planeamento Familiar',
-      'Pediatria e Vacinação Infantil',
-      'Apoio ao Diagnóstico e Malária'
-    ],
-    infrastructures: [
-      'Enfermarias Climatizadas Básicas',
-      'Sala de Partos Equipada',
-      'Laboratório Clínico de Proximidade'
-    ],
-    statistics: {
-      bedsCount: 45,
-      dailyConsultations: 120,
-      doctorsCount: 12,
-      nursesCount: 35
-    },
-    directorNome: 'Dra. Helena Mussungo',
-    directorCargo: 'Directora de Saúde Local',
-    contacts: {
-      phone: '+244 932 808 202',
-      email: 'csaude.funda@minsa.gov.ao',
-      hours: 'Banco de Urgência 24h | Consultas Externas Seg. a Sáb. 08:00 - 15:00'
-    }
-  },
-  {
-    id: 'health-kifangondo',
-    name: 'Hospital Geral do Kifangondo',
-    type: 'publica',
-    category: 'Hospital de Apoio Municipal',
-    rating: 5.0,
-    statusText: 'Aberto Diariamente',
-    location: {
-      district: 'Sede',
-      neighborhood: 'Kifangondo',
-      street: 'Próximo ao Desvio de Kifangondo, Zona Norte'
-    },
-    doctors: [
-      { role: 'Médicos Clínicos Gerais', count: 12 },
-      { role: 'Enfermeiros de Turno', count: 35 },
-      { role: 'Técnicos de Medicina', count: 10 }
-    ],
-    services: [
-      'Medicina Geral e Preventiva',
-      'Programa Alargado de Vacinação (PAV)',
-      'Consultas de Pré-Natal e Saúde Materno-Infantil',
-      'Urgência Médica de Baixa Complexidade',
-      'Distribuição de Medicamentos Essenciais',
-      'Aconselhamento e Testagem de Saúde'
-    ],
-    infrastructures: [
-      'Gabinete de Consulta Médica',
-      'Sala de Vacinação Equipada',
-      'Enfermarias de Observação Temporária',
-      'Farmácia de Apoio do Posto',
-      'Depósito de Água Potável e Logística'
-    ],
-    statistics: {
-      bedsCount: 60,
-      dailyConsultations: 120,
-      doctorsCount: 12,
-      nursesCount: 35
-    },
-    directorNome: 'Dr. António Sebastião',
-    directorCargo: 'Director Clínico',
-    contacts: {
-      phone: '+244 911 445 103',
-      email: 'h.kifangondo@minsa.gov.ao',
-      hours: 'Segunda a Domingo, das 08:00 às 18:00 (Urgências sob Escala)'
-    }
-  },
-  {
-    id: 'health-cse',
-    name: 'Centro Médico Cacuaco - CSE',
-    type: 'privada',
-    category: 'Centro de Saúde de Especialidades',
-    rating: 4.7,
-    statusText: 'Aberto 24 Horas',
-    location: {
-      district: 'Sede',
-      neighborhood: 'Vila Sede Centro',
-      street: 'Rua das Mangueiras'
-    },
-    doctors: [
-      { role: 'Médicos de Especialidades', count: 15 },
-      { role: 'Enfermeiros Assistentes', count: 25 },
-      { role: 'Analistas e Técnicos', count: 12 }
-    ],
-    services: [
-      'Cuidados Clínicos Imediatos 24h',
-      'Consultas de Especialidade Agendadas',
-      'Exames Laboratoriais de Sangue e Fluidos',
-      'Ecografias Gerais, Obstétricas e Doppler',
-      'Eletrocardiogramas (ECG)',
-      'Fisioterapia e Recuperação Básica'
-    ],
-    infrastructures: [
-      'Consultórios Médicos Modernos',
-      'Sala de Observação e Reidratação Climatizada',
-      'Laboratório de Análises Equipado com Tecnologia de Ponta',
-      'Gabinete de Ecografia e Exames',
-      'Recepção Confortável com Atendimento Digitalizado'
-    ],
-    statistics: {
-      bedsCount: 20,
-      dailyConsultations: 180,
-      doctorsCount: 15,
-      nursesCount: 25
-    },
-    directorNome: 'Dr. Carlos Mateus',
-    directorCargo: 'Dono / Director Clínico',
-    proprietarioNome: 'Centro Médico Cacuaco - CSE Lda.',
-    contacts: {
-      phone: '+244 945 001 002',
-      email: 'contacto@csemédico.co.ao',
-      hours: 'Funcionamento Permanente (24h/24h), inclusive Feriados e Domingos'
-    }
-  },
-  {
-    id: 'health-kibando',
-    name: 'Hospital Geral de Cacuaco Heróis de Kibando',
-    type: 'publica',
-    category: 'Hospital Geral de Referência Provincial',
-    rating: 5.0,
-    statusText: 'Aberto 24 Horas',
-    location: {
-      district: 'Sede',
-      neighborhood: 'Kibando',
-      street: 'Avenida Heróis de Kibando, Zona Hospitalar'
-    },
-    doctors: [
-      { role: 'Médicos Cirurgiões e Especialistas', count: 40 },
-      { role: 'Enfermeiros de Bloco e UCI', count: 120 },
-      { role: 'Técnicos de Imagiologia e Laboratório', count: 35 }
-    ],
-    services: [
-      'Urgências Médicas e Cirúrgicas 24 Horas',
-      'Bloco Operatório Central e Ortopedia',
-      'Maternidade de Alta Complexidade',
-      'Unidade de Cuidados Intensivos (UCI)',
-      'Tomografia Computorizada e Imagiologia Avançada',
-      'Centro de Hemoterapia e Banco de Sangue'
-    ],
-    infrastructures: [
-      'Bloco Operatório com 4 Salas Cirúrgicas',
-      'Unidade de Cuidados Intensivos Climatizada',
-      'Laboratório Central Automatizado',
-      'Farmácia Hospitalar Central 24h',
-      'Heliporto de Emergência Médica'
-    ],
-    statistics: {
-      bedsCount: 300,
-      dailyConsultations: 600,
-      doctorsCount: 40,
-      nursesCount: 120
-    },
-    directorNome: 'Dra. Ana Paula Ngunza',
-    directorCargo: 'Directora Geral Hospitalar',
-    contacts: {
-      phone: '+244 923 888 100',
-      email: 'hosp.kibando@minsa.gov.ao',
-      hours: 'Atendimento Permanente 24h / 7 Dias'
-    }
-  }
-];
+export const INITIAL_HEALTH_FACILITIES: HealthFacility[] = [];
 
-const LOCALSTORAGE_KEY_HEALTH_FACILITIES = 'cacuaco_health_facilities_prod_v1';
+const MEM_KEY_HEALTH_FACILITIES = 'cacuaco_health_facilities_prod_v1';
 
 export const normalizeHealthFacility = (raw: any): HealthFacility => {
-  const defaultSaudeFotos = [
-    '/hospital_geral_cacuaco_1783077288761.jpg',
-    '/hospital_geral_cacuaco_1783077288761.jpg'
-  ];
 
   let rawImgs = Array.isArray(raw.imagens) && raw.imagens.length > 0 ? [...raw.imagens] : [];
   if (raw.foto_url && !rawImgs.includes(raw.foto_url)) {
@@ -1426,43 +794,39 @@ export const normalizeHealthFacility = (raw: any): HealthFacility => {
   let servicos = raw.services || raw.cursos_ou_servicos || [];
   if (typeof servicos === 'string') {
     servicos = servicos.split(',').map((s: string) => s.trim()).filter(Boolean);
-  } else if (!Array.isArray(servicos) || servicos.length === 0) {
-    servicos = ['Consultas de Clínica Geral', 'Atendimento de Enfermagem', 'Triagem e Urgências'];
+  } else if (!Array.isArray(servicos)) {
+    servicos = [];
   }
 
   let infra = raw.infrastructures || raw.infraestruturas || [];
   if (typeof infra === 'string') {
     infra = infra.split(',').map((i: string) => i.trim()).filter(Boolean);
-  } else if (!Array.isArray(infra) || infra.length === 0) {
-    infra = ['Gabinete de Consulta Médica', 'Sala de Observação', 'Posto de Enfermagem'];
+  } else if (!Array.isArray(infra)) {
+    infra = [];
   }
 
-  const rawDistrito = raw.location?.district || raw.localizacao?.distrito || raw.distrito || 'Sede';
-  const rawBairro = raw.location?.neighborhood || raw.localizacao?.bairro || raw.bairro || 'Vila Sede';
-  const rawRua = raw.location?.street || raw.localizacao?.rua || raw.rua || 'Avenida Principal';
+  const rawDistrito = raw.location?.district || raw.localizacao?.distrito || raw.distrito || '';
+  const rawBairro = raw.location?.neighborhood || raw.localizacao?.bairro || raw.bairro || '';
+  const rawRua = raw.location?.street || raw.localizacao?.rua || raw.rua || '';
 
-  const utentes = Number(raw.statistics?.dailyConsultations ?? raw.estatisticas?.utentes_alunos_qtd ?? raw.dailyConsultations) || 60;
-  const leitos = Number(raw.statistics?.bedsCount ?? raw.estatisticas?.salas_ou_leitos_qtd ?? raw.bedsCount) || 20;
-  const medicos = Number(raw.statistics?.doctorsCount ?? raw.doctorsCount) || 6;
-  const enfermeiros = Number(raw.statistics?.nursesCount ?? raw.estatisticas?.funcionarios_qtd ?? raw.nursesCount) || 16;
+  const utentes = Number(raw.statistics?.dailyConsultations ?? raw.estatisticas?.utentes_alunos_qtd ?? raw.dailyConsultations) || 0;
+  const leitos = Number(raw.statistics?.bedsCount ?? raw.estatisticas?.salas_ou_leitos_qtd ?? raw.bedsCount) || 0;
+  const medicos = Number(raw.statistics?.doctorsCount ?? raw.doctorsCount) || 0;
+  const enfermeiros = Number(raw.statistics?.nursesCount ?? raw.estatisticas?.funcionarios_qtd ?? raw.nursesCount) || 0;
 
   return {
     id: String(raw.id || 'health-' + Date.now()),
-    name: raw.name || raw.nome || 'Unidade de Saúde Municipal de Cacuaco',
+    name: raw.name || raw.nome || '',
     type: raw.type || raw.tipo_gestao || 'publica',
     category: raw.category || raw.nivel_ensino_ou_especialidade || (raw.categoria === 'hospital' ? 'Hospital Geral' : 'Centro de Saúde'),
-    rating: Number(raw.rating) || 5.0,
-    statusText: raw.statusText || (raw.status_operacional === 'Ativa' ? 'Aberto e Operacional' : 'Em Funcionamento'),
+    rating: Number(raw.rating) || 0,
+    statusText: raw.statusText || (raw.status_operacional === 'Ativa' ? 'Ativa' : (raw.status_operacional || '')),
     location: {
       district: rawDistrito,
       neighborhood: rawBairro,
       street: rawRua
     },
-    doctors: Array.isArray(raw.doctors) && raw.doctors.length > 0 ? raw.doctors : [
-      { role: 'Direção Clínica', count: 1 },
-      { role: 'Médicos de Clínica Geral', count: medicos },
-      { role: 'Equipa de Enfermagem', count: enfermeiros }
-    ],
+    doctors: Array.isArray(raw.doctors) ? raw.doctors : [],
     services: servicos,
     infrastructures: infra,
     statistics: {
@@ -1472,12 +836,12 @@ export const normalizeHealthFacility = (raw: any): HealthFacility => {
       nursesCount: enfermeiros
     },
     contacts: {
-      phone: raw.contacts?.phone || raw.contactos?.telefone || raw.telefone || '+244 923 000 000',
-      email: raw.contacts?.email || raw.contactos?.email || raw.email || 'saude.unidade@cacuaco.gov.ao',
-      hours: raw.contacts?.hours || raw.contactos?.horario_atendimento || raw.horario_atendimento || 'Segunda a Sábado 08:00 - 20:00 (Urgências 24h)'
+      phone: raw.contacts?.phone || raw.contactos?.telefone || raw.telefone || '',
+      email: raw.contacts?.email || raw.contactos?.email || raw.email || '',
+      hours: raw.contacts?.hours || raw.contactos?.horario_atendimento || raw.horario_atendimento || ''
     },
-    directorNome: raw.directorNome || raw.director?.nome || raw.responsavelNome || raw.responsavel_nome || raw.coordenadores?.[0]?.nome || 'Diretor Clínico',
-    directorCargo: raw.directorCargo || raw.director?.cargo || raw.responsavelCargo || raw.responsavel_cargo || raw.coordenadores?.[0]?.cargo || 'Diretor Clínico',
+    directorNome: raw.directorNome || raw.director?.nome || raw.responsavelNome || raw.responsavel_nome || raw.coordenadores?.[0]?.nome || '',
+    directorCargo: raw.directorCargo || raw.director?.cargo || raw.responsavelCargo || raw.responsavel_cargo || raw.coordenadores?.[0]?.cargo || '',
     proprietarioNome: raw.proprietarioNome || raw.proprietario_nome || undefined,
     foto_url: raw.foto_url || rawImgs[0],
     imagens: rawImgs
@@ -1487,12 +851,9 @@ export const normalizeHealthFacility = (raw: any): HealthFacility => {
 export const getStoredHealthFacilities = (): HealthFacility[] => {
   const map = new Map<string, HealthFacility>();
 
-  // 1. Base facilities
-  INITIAL_HEALTH_FACILITIES.forEach(f => map.set(f.id, normalizeHealthFacility(f)));
-
   // 2. Stored health facilities
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_HEALTH_FACILITIES);
+    const stored = (_memStore.has(MEM_KEY_HEALTH_FACILITIES) ? JSON.stringify(_memStore.get(MEM_KEY_HEALTH_FACILITIES)) : null);
     if (stored) {
       const parsed = JSON.parse(stored);
       if (Array.isArray(parsed)) {
@@ -1513,17 +874,16 @@ export const getStoredHealthFacilities = (): HealthFacility[] => {
     });
   } catch {}
 
-  const merged = Array.from(map.values());
-  return merged.length > 0 ? merged : INITIAL_HEALTH_FACILITIES.map(normalizeHealthFacility);
+  return Array.from(map.values());
 };
 
 export const saveHealthFacilities = (list: HealthFacility[]): void => {
   try {
-    safeLocalStorageSet(LOCALSTORAGE_KEY_HEALTH_FACILITIES, list);
+    memSetJson(MEM_KEY_HEALTH_FACILITIES, list);
     window.dispatchEvent(new Event('municipal_health_changed'));
     window.dispatchEvent(new Event('municipal_statistics_changed'));
 
-    // Sincronizar também com o catálogo unificado do Firestore
+    // Sincronizar também com o catálogo unificado do MySQL
     const healthInstituicoes: InstituicaoMunicipal[] = list.map(h => ({
       id: h.id,
       categoria: h.category?.toLowerCase().includes('posto') ? 'posto_saude' : (h.category?.toLowerCase().includes('centro') ? 'centro_saude' : 'hospital'),
@@ -1597,15 +957,15 @@ export interface MunicipalStatisticsConfig {
   ultimaAtualizacao?: string;
 }
 
-const LOCALSTORAGE_KEY_STATISTICS_CONFIG = 'cacuaco_statistics_config_v1';
+const MEM_KEY_STATISTICS_CONFIG = 'cacuaco_statistics_config_v1';
 
 export const DEFAULT_STATISTICS_CONFIG: MunicipalStatisticsConfig = {
   autoSync: true,
-  baseEscolas: 45,
-  baseHospitais: 18,
-  baseMercados: 12,
+  baseEscolas: 0,
+  baseHospitais: 0,
+  baseMercados: 0,
   baseServicos: 0,
-  baseProjetos: 14,
+  baseProjetos: 0,
   labelEscolas: "Escolas Públicas",
   labelHospitais: "Hospitais & Centros de Saúde",
   labelMercados: "Mercados Municipais",
@@ -1615,7 +975,7 @@ export const DEFAULT_STATISTICS_CONFIG: MunicipalStatisticsConfig = {
 
 export const getStoredStatisticsConfig = (): MunicipalStatisticsConfig => {
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_STATISTICS_CONFIG);
+    const stored = (_memStore.has(MEM_KEY_STATISTICS_CONFIG) ? JSON.stringify(_memStore.get(MEM_KEY_STATISTICS_CONFIG)) : null);
     if (stored) {
       return { ...DEFAULT_STATISTICS_CONFIG, ...JSON.parse(stored) };
     }
@@ -1627,8 +987,9 @@ export const getStoredStatisticsConfig = (): MunicipalStatisticsConfig => {
 
 export const saveStatisticsConfig = (cfg: MunicipalStatisticsConfig): void => {
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_STATISTICS_CONFIG, JSON.stringify(cfg));
+    memSetJson(MEM_KEY_STATISTICS_CONFIG, cfg);
     window.dispatchEvent(new Event('municipal_statistics_changed'));
+    persistirConfiguracaoPortalPhp('estatisticas', cfg);
   } catch (err) {
     console.error('Erro ao guardar configurações de estatísticas:', err);
   }
@@ -1636,7 +997,7 @@ export const saveStatisticsConfig = (cfg: MunicipalStatisticsConfig): void => {
 
 export const getDynamicStatistics = (): StatisticItem[] => {
   const cfg = getStoredStatisticsConfig();
-  if (isPhpModuleEnabled('estatisticas')) {
+  if (true) {
     const phpStats = getCachedPhpEstatisticas();
     if (phpStats) {
       return mapPhpEstatisticasToCards(phpStats, cfg) as StatisticItem[];
@@ -1658,7 +1019,7 @@ export const getDynamicStatistics = (): StatisticItem[] => {
     (i.area_setorial && i.area_setorial.toLowerCase().includes('econ'))
   ).length;
   const promocaoEntidades = getStoredDirecaoEntidades('promocao');
-  const totalMercados = Math.max(mercadosCount, promocaoEntidades.length || 6);
+  const totalMercados = Math.max(mercadosCount, promocaoEntidades.length);
 
   // 4. PROTOCOLOS & ATENDIMENTOS (Contagem Real de Protocolos no Sistema)
   const protocolos = getStoredProtocols();
@@ -1689,7 +1050,7 @@ export const getDynamicStatistics = (): StatisticItem[] => {
 
 export const syncStatisticsFromApi = async (): Promise<void> => {
   try {
-    if (isPhpModuleEnabled('estatisticas')) {
+    if (true) {
       const res = await apiGetEstatisticas();
       if (res?.sucesso && res.estatisticas) {
         setCachedPhpEstatisticas(res.estatisticas);
@@ -1697,7 +1058,7 @@ export const syncStatisticsFromApi = async (): Promise<void> => {
         return;
       }
     }
-    await sincronizarInstituicoesComFirestore();
+    await sincronizarInstituicoesComMySQL();
     await sincronizarProtocolosComMySQL();
     window.dispatchEvent(new Event('municipal_statistics_changed'));
   } catch (err) {
@@ -1710,7 +1071,7 @@ const DEFAULT_ADMINISTRATION_DATA: AdministrationData = {
     name: "Fernando Francisco João",
     role: "Administrador Municipal de Cacuaco",
     bio: "Responsável máximo pela governação local, focado no planeamento estratégico, modernização administrativa, proximidade ao cidadão e desenvolvimento sustentável das infraestruturas de Cacuaco.",
-    photo: "/fernando_francisco_joao.jpg",
+    photo: "",
     welcomeMsg1: "Caros munícipes de Cacuaco, é com enorme orgulho e sentido de missão que coloco à vossa disposição esta nova ferramenta digital. O nosso objetivo primordial é desburocratizar os serviços públicos e dar voz activa a cada cidadão.",
     welcomeMsg2: "Cacuaco é uma terra histórica, de gente trabalhadora, de pescadores, comerciantes, estudantes e camponeses. Com união, trabalho e proximidade, construiremos um município digno, seguro e dinâmico, onde a transparência administrativa seja a vossa maior aliada.",
     eixos: [
@@ -1726,21 +1087,21 @@ const DEFAULT_ADMINISTRATION_DATA: AdministrationData = {
       name: "Alcrésia dos Santos Silva Fernando Cavala",
       role: "Administradora Adjunta para a Área Política, Social e da Comunidade de Cacuaco",
       bio: "Coordena e supervisiona as políticas públicas municipais de saúde, educação, assistência social, juventude e desporto, cultura e o diálogo permanente com as comissões de moradores e organizações comunitárias de Cacuaco.",
-      photo: "/alcresia_cavala.jpg"
+      photo: ""
     },
     {
       id: "adj-2",
       name: "Almeida José Inácio",
       role: "Administrador Adjunto para a Área Económica e Financeira de Cacuaco",
       bio: "Supervisiona a gestão orçamental e financeira do Município, arrecadação de receitas municipais, fomento ao comércio, indústria, agricultura e pescas de Cacuaco.",
-      photo: "/almeida_inacio.jpg"
+      photo: ""
     },
     {
       id: "adj-3",
       name: "Evandro Massaki Matias Paim",
       role: "Administrador Adjunto para a Área Técnica, Infra-estruturas e Serviços Comunitários de Cacuaco",
       bio: "Supervisiona o planeamento e execução de obras públicas municipais, ordenamento urbano, saneamento básico, vias de comunicação, iluminação pública e serviços comunitários essenciais de Cacuaco.",
-      photo: "/evandro_paim.jpg"
+      photo: ""
     }
   ]
 };
@@ -1797,76 +1158,100 @@ const DEFAULT_CONTACTOS_DATA: ContactosData = {
   tituloSedeAdministracao: "Sede da Administração",
   mapaLocalizacao: "Cacuaco Sede, Luanda",
   mapaGoogleUrl: "https://maps.google.com/?q=Administracao+Municipal+de+Cacuaco,+Luanda",
-  sloganRodape: "Cacuaco - Município Real e Histórico"
+  sloganRodape: "Cacuaco - Município Real e Histórico",
+  logoUrl: "/logo-cacuaco.png",
+  heroBannerUrl: ""
 };
 
-const LOCALSTORAGE_KEY_ADMINISTRATION = 'cacuaco_admin_org_data_v2';
-const LOCALSTORAGE_KEY_SOBRE = 'cacuaco_sobre_data_v1';
-const LOCALSTORAGE_KEY_CONTACTOS = 'cacuaco_contactos_data_v1';
-const LOCALSTORAGE_KEY_NEWS = 'cacuaco_news_prod_v3';
-const LOCALSTORAGE_KEY_ALERTS = 'cacuaco_alerts_data_v2';
+const MEM_KEY_ADMINISTRATION = 'cacuaco_admin_org_data_v2';
+const MEM_KEY_SOBRE = 'cacuaco_sobre_data_v1';
+const MEM_KEY_CONTACTOS = 'cacuaco_contactos_data_v1';
+const MEM_KEY_NEWS = 'cacuaco_news_prod_v3';
+const MEM_KEY_ALERTS = 'cacuaco_alerts_data_v2';
 
 export const MAX_SIMULTANEOUS_NEWS = 20;
 
 export const getAdministrationData = (): AdministrationData => {
+  const isLegacyDefaultPhoto = (p?: string): boolean => {
+    if (!p) return false;
+    return (
+      p.includes('photo-1507003211169') ||
+      p.includes('adm_fernando_joao_1783077231745') ||
+      p.includes('fernando_francisco_joao') ||
+      p.includes('alcresia_cavala') ||
+      p.includes('almeida_inacio') ||
+      p.includes('evandro_paim')
+    );
+  };
+
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_ADMINISTRATION);
+    const stored = (_memStore.has(MEM_KEY_ADMINISTRATION) ? JSON.stringify(_memStore.get(MEM_KEY_ADMINISTRATION)) : null);
     if (stored) {
       const parsed: AdministrationData = JSON.parse(stored);
-      // Ensure the official portrait of Fernando Francisco João is used as fallback only
-      if (!parsed.administradorPrincipal?.photo || 
-          parsed.administradorPrincipal.photo.includes('photo-1507003211169') || 
-          parsed.administradorPrincipal.photo.includes('adm_fernando_joao_1783077231745')) {
-        parsed.administradorPrincipal.photo = '/fernando_francisco_joao.jpg';
+      // Sanitizar referências legadas sem forçar fotografia fictícia/predefinida
+      if (isLegacyDefaultPhoto(parsed.administradorPrincipal?.photo)) {
+        parsed.administradorPrincipal.photo = '';
       }
       parsed.administradorPrincipal.name = parsed.administradorPrincipal.name || "Fernando Francisco João";
       parsed.administradorPrincipal.role = parsed.administradorPrincipal.role || "Administrador Municipal de Cacuaco";
 
-      // If cached data has older adjuntos list or needs initialization
-      if (!parsed.adjuntos || parsed.adjuntos.length < 3 || parsed.adjuntos.some(a => a.name.includes('Domingos Francisco') || a.name.includes('Teresa de Almeida'))) {
+      // Sanitizar apenas se não for array ou se contiver registos legados de demonstração
+      if (!Array.isArray(parsed.adjuntos) || parsed.adjuntos.some(a => a.name.includes('Domingos Francisco') || a.name.includes('Teresa de Almeida'))) {
         parsed.adjuntos = DEFAULT_ADMINISTRATION_DATA.adjuntos;
-        localStorage.setItem(LOCALSTORAGE_KEY_ADMINISTRATION, JSON.stringify(parsed));
+        memSetJson(MEM_KEY_ADMINISTRATION, parsed);
       } else {
-        // Enforce official roles and only assign fallback photo if no photo was uploaded/defined
+        // Enforce official roles and sanitize legacy default portrait URLs without injecting fallbacks
         parsed.adjuntos.forEach((adj) => {
+          if (isLegacyDefaultPhoto(adj.photo)) {
+            adj.photo = '';
+          }
           if (adj.name.toLowerCase().includes('alcrésia') || adj.role.toLowerCase().includes('política') || adj.role.toLowerCase().includes('social')) {
             adj.name = adj.name || "Alcrésia dos Santos Silva Fernando Cavala";
             adj.role = adj.role || "Administradora Adjunta para a Área Política, Social e da Comunidade de Cacuaco";
-            if (!adj.photo) adj.photo = '/alcresia_cavala.jpg';
           } else if (adj.name.toLowerCase().includes('almeida') || adj.role.toLowerCase().includes('económ')) {
             adj.name = adj.name || "Almeida José Inácio";
             adj.role = adj.role || "Administrador Adjunto para a Área Económica e Financeira de Cacuaco";
-            if (!adj.photo) adj.photo = '/almeida_inacio.jpg';
           } else if (adj.name.toLowerCase().includes('evandro') || adj.role.toLowerCase().includes('técnic')) {
             adj.name = adj.name || "Evandro Massaki Matias Paim";
             adj.role = adj.role || "Administrador Adjunto para a Área Técnica, Infra-estruturas e Serviços Comunitários de Cacuaco";
-            if (!adj.photo) adj.photo = '/evandro_paim.jpg';
           }
         });
-        localStorage.setItem(LOCALSTORAGE_KEY_ADMINISTRATION, JSON.stringify(parsed));
+        memSetJson(MEM_KEY_ADMINISTRATION, parsed);
       }
       return parsed;
     }
   } catch (err) {
-    console.error('Erro ao ler dados da administração do localStorage:', err);
+    console.error('Erro ao ler dados da administração do cache em memória:', err);
   }
   return DEFAULT_ADMINISTRATION_DATA;
 };
 
-export const saveAdministrationData = (data: AdministrationData): void => {
+export const saveAdministrationData = (data: AdministrationData): Promise<PortalPersistResult> => {
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_ADMINISTRATION, JSON.stringify(data));
+    const normalized: AdministrationData = {
+      ...data,
+      administradorPrincipal: {
+        ...data.administradorPrincipal,
+        photo: sanitizarUrlImagem(data.administradorPrincipal.photo, '')
+      },
+      adjuntos: (data.adjuntos || []).map((a) => ({
+        ...a,
+        photo: sanitizarUrlImagem(a.photo, '')
+      }))
+    };
+    memSetJson(MEM_KEY_ADMINISTRATION, normalized);
+    window.dispatchEvent(new Event('municipal_administration_changed'));
     window.dispatchEvent(new Event('municipal_data_changed'));
-    // Sincronizar em tempo real com o Cloud Firestore
-    fsSalvarConfiguracao('administracao', data).catch(e => console.warn('Aviso ao sincronizar administração no Firestore:', e));
-  } catch (err) {
+    return persistirConfiguracaoPortalPhp('administracao', normalized);
+  } catch (err: any) {
     console.error('Erro ao guardar dados da administração:', err);
+    return Promise.resolve({ sucesso: false, message: err?.message || 'Erro ao guardar dados da administração.' });
   }
 };
 
 export const getSobreData = (): SobreData => {
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_SOBRE);
+    const stored = (_memStore.has(MEM_KEY_SOBRE) ? JSON.stringify(_memStore.get(MEM_KEY_SOBRE)) : null);
     if (stored) {
       const parsed = JSON.parse(stored);
       // Sanitização: Assegurar que apenas os 3 distritos oficiais de Cacuaco (Cacuaco Sede, Kikolo, Mulenvos) constam
@@ -1875,28 +1260,31 @@ export const getSobreData = (): SobreData => {
       )) {
         parsed.distritos = DEFAULT_SOBRE_DATA.distritos;
         parsed.divisao = DEFAULT_SOBRE_DATA.divisao;
-        localStorage.setItem(LOCALSTORAGE_KEY_SOBRE, JSON.stringify(parsed));
+        memSetJson(MEM_KEY_SOBRE, parsed);
       }
       return parsed;
     }
   } catch (err) {
-    console.error('Erro ao ler dados do sobre do localStorage:', err);
+    console.error('Erro ao ler dados do sobre do cache em memória:', err);
   }
   return DEFAULT_SOBRE_DATA;
 };
 
-export const saveSobreData = (data: SobreData): void => {
+export const saveSobreData = (data: SobreData): Promise<PortalPersistResult> => {
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_SOBRE, JSON.stringify(data));
+    memSetJson(MEM_KEY_SOBRE, data);
+    window.dispatchEvent(new Event('municipal_sobre_changed'));
     window.dispatchEvent(new Event('municipal_data_changed'));
-  } catch (err) {
+    return persistirConfiguracaoPortalPhp('sobre', data);
+  } catch (err: any) {
     console.error('Erro ao guardar dados do sobre:', err);
+    return Promise.resolve({ sucesso: false, message: err?.message || 'Erro ao guardar dados da página Sobre.' });
   }
 };
 
 export const getContactosData = (): ContactosData => {
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_CONTACTOS);
+    const stored = (_memStore.has(MEM_KEY_CONTACTOS) ? JSON.stringify(_memStore.get(MEM_KEY_CONTACTOS)) : null);
     if (stored) {
       const parsed = JSON.parse(stored);
       return {
@@ -1911,17 +1299,20 @@ export const getContactosData = (): ContactosData => {
       };
     }
   } catch (err) {
-    console.error('Erro ao ler dados de contactos do localStorage:', err);
+    console.error('Erro ao ler dados de contactos do cache em memória:', err);
   }
   return DEFAULT_CONTACTOS_DATA;
 };
 
-export const saveContactosData = (data: ContactosData): void => {
+export const saveContactosData = (data: ContactosData): Promise<PortalPersistResult> => {
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_CONTACTOS, JSON.stringify(data));
+    memSetJson(MEM_KEY_CONTACTOS, data);
+    window.dispatchEvent(new Event('municipal_contactos_changed'));
     window.dispatchEvent(new Event('municipal_data_changed'));
-  } catch (err) {
+    return persistirConfiguracaoPortalPhp('contactos', data);
+  } catch (err: any) {
     console.error('Erro ao guardar dados de contactos:', err);
+    return Promise.resolve({ sucesso: false, message: err?.message || 'Erro ao guardar contactos.' });
   }
 };
 
@@ -1942,34 +1333,17 @@ export const getStoredNews = (includeExpiredForAdmin = false): ExtendedNewsItem[
         'cacuaco_noticias_prod_v1'
       ];
       legacyKeys.forEach(key => {
-        if (localStorage.getItem(key)) {
-          localStorage.removeItem(key);
+        if ((_memStore.has(key) ? JSON.stringify(_memStore.get(key)) : null)) {
+          memRemove(key);
         }
       });
     }
 
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_NEWS);
+    const stored = (_memStore.has(MEM_KEY_NEWS) ? JSON.stringify(_memStore.get(MEM_KEY_NEWS)) : null);
     let list: ExtendedNewsItem[] = stored ? JSON.parse(stored) : [];
-    
-    if (!list || list.length === 0) {
-      list = initialNewsList.map(item => ({
-        ...item,
-        status: 'Publicado' as const,
-        featured: true,
-        author: 'Gabinete de Comunicação Social e Imprensa',
-        views: 142,
-        publishedAt: new Date().toISOString()
-      }));
-      try {
-        localStorage.setItem(LOCALSTORAGE_KEY_NEWS, JSON.stringify(list));
-      } catch {
-        // ignore
-      }
-    }
-    
     const now = new Date().getTime();
 
-    // Atualiza status de expiração e sanitiza imagens (evitando blobs quebrados de sessões antigas)
+    // Atualiza status de expiração e sanitiza imagens (sem forçar imagem padrão ou dados fictícios)
     list = list.map(item => {
       let currentStatus = item.status || 'Publicado';
       if (item.expiresAt) {
@@ -1981,7 +1355,7 @@ export const getStoredNews = (includeExpiredForAdmin = false): ExtendedNewsItem[
       return { 
         ...item, 
         status: currentStatus,
-        image: sanitizarUrlImagem(item.image, '/adm_fernando_joao_1783077231745.jpg')
+        image: sanitizarUrlImagem(item.image, '')
       };
     });
 
@@ -2060,9 +1434,9 @@ export const saveNewsList = (list: ExtendedNewsItem[]): { success: boolean; mess
   try {
     const sanitizedList = list.map(item => ({
       ...item,
-      image: sanitizarUrlImagem(item.image, '/adm_fernando_joao_1783077231745.jpg')
+      image: sanitizarUrlImagem(item.image, '')
     }));
-    localStorage.setItem(LOCALSTORAGE_KEY_NEWS, JSON.stringify(sanitizedList));
+    memSetJson(MEM_KEY_NEWS, sanitizedList);
     window.dispatchEvent(new Event('municipal_news_changed'));
     return { success: true, message: 'Notícias atualizadas com sucesso!' };
   } catch (err) {
@@ -2072,7 +1446,7 @@ export const saveNewsList = (list: ExtendedNewsItem[]): { success: boolean; mess
 };
 
 /**
- * Sincroniza notícias diretamente da base de dados Firestore
+ * Sincroniza notícias diretamente da base de dados MySQL
  */
 export const syncNewsFromDatabase = async (): Promise<ExtendedNewsItem[]> => {
   try {
@@ -2097,7 +1471,7 @@ export const syncNewsFromDatabase = async (): Promise<ExtendedNewsItem[]> => {
         };
       });
 
-      localStorage.setItem(LOCALSTORAGE_KEY_NEWS, JSON.stringify(dbNews));
+      memSetJson(MEM_KEY_NEWS, dbNews);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new Event('municipal_news_changed'));
       }
@@ -2116,7 +1490,7 @@ export const syncNewsFromDatabase = async (): Promise<ExtendedNewsItem[]> => {
 
 export const getStoredAlerts = (includeExpiredForAdmin = false): ExtendedAlertItem[] => {
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_ALERTS);
+    const stored = (_memStore.has(MEM_KEY_ALERTS) ? JSON.stringify(_memStore.get(MEM_KEY_ALERTS)) : null);
     let list: ExtendedAlertItem[] = stored ? JSON.parse(stored) : (initialAlertsList as ExtendedAlertItem[]);
     
     const now = new Date().getTime();
@@ -2142,12 +1516,15 @@ export const getStoredAlerts = (includeExpiredForAdmin = false): ExtendedAlertIt
   }
 };
 
-export const saveAlertsList = (list: ExtendedAlertItem[]): void => {
+export const saveAlertsList = (list: ExtendedAlertItem[]): Promise<PortalPersistResult> => {
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_ALERTS, JSON.stringify(list));
+    memSetJson(MEM_KEY_ALERTS, list);
     window.dispatchEvent(new Event('municipal_alerts_changed'));
-  } catch (err) {
+    window.dispatchEvent(new Event('municipal_data_changed'));
+    return persistirConfiguracaoPortalPhp('alertas', list);
+  } catch (err: any) {
     console.error('Erro ao guardar alertas:', err);
+    return Promise.resolve({ sucesso: false, message: err?.message || 'Erro ao guardar alertas.' });
   }
 };
 
@@ -2163,61 +1540,43 @@ export interface StoredFAQItem {
   status?: 'Publicado' | 'Rascunho';
 }
 
-const LOCALSTORAGE_KEY_FAQS = 'cacuaco_faqs_v2';
+const MEM_KEY_FAQS = 'cacuaco_faqs_v2';
 
-export const DEFAULT_FAQS_LIST: StoredFAQItem[] = [
-  {
-    id: 'faq-1',
-    question: 'Como posso solicitar o Atestado de Residência no Portal do Cacuaco?',
-    answer: 'Aceda ao separador "Serviços Online" no portal, escolha "Atestado de Residência", preencha a sua identificação e faça o upload da cópia do Bilhete de Identidade. O documento emitido possui validação digital via Código QR oficial da Administração.',
-    category: 'Atendimento & Documentos',
-    status: 'Publicado'
-  },
-  {
-    id: 'faq-2',
-    question: 'Quais são os cursos médios técnicos ministrados no ITTTIC do Cacuaco?',
-    answer: 'O Instituto Técnico de Telecomunicação e Tecnologia de Informação (ITTTIC) leciona cursos técnicos médios em Telecomunicações, Informática & Sistemas, e Eletrónica. O ingresso realiza-se mediante exames de admissão anuais divulgados no portal.',
-    category: 'Educação & Ensino',
-    status: 'Publicado'
-  },
-  {
-    id: 'faq-3',
-    question: 'Como agendar consultas no Hospital Geral de Cacuaco Heróis de Kibando?',
-    answer: 'As consultas de clínica geral e pediatria são efetuadas por triagem presencial diária na triagem do hospital. Para especialidades, os utentes devem apresentar a guia de encaminhamento emitida pelos centros ou postos de saúde de bairro.',
-    category: 'Saúde & Urgências',
-    status: 'Publicado'
-  },
-  {
-    id: 'faq-4',
-    question: 'Quais os documentos necessários para a obtenção do Alvará Comercial no BUE?',
-    answer: 'É necessário apresentar a cópia do B.I. do requerente, Certidão de Registo Comercial (ou NIF), comprovativo de ocupação do espaço e requerimento dirigido ao Administrador Municipal. O pedido pode ser submetido diretamente no balcão único BUE ou pré-agendado no portal.',
-    category: 'Comércio & Licenciamento',
-    status: 'Publicado'
-  },
-  {
-    id: 'faq-5',
-    question: 'Como denunciar uma ocorrência de saneamento ou vala obstruída no meu bairro?',
-    answer: 'Pode submeter a denúncia diretamente na página de "Contactos e Denúncias", anexando uma fotografia da situação e indicando o Distrito Urbano e bairro. A equipa da Proteção Civil e Saneamento encaminhará para resolução priorizada.',
-    category: 'Saneamento & Ambiente',
-    status: 'Publicado'
-  }
-];
+export const DEFAULT_FAQS_LIST: StoredFAQItem[] = [];
 
 export const getStoredFaqs = (): StoredFAQItem[] => {
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_FAQS);
+    const stored = (_memStore.has(MEM_KEY_FAQS) ? JSON.stringify(_memStore.get(MEM_KEY_FAQS)) : null);
     if (stored) {
       return JSON.parse(stored);
     }
   } catch (err) {
-    console.error('Erro ao ler FAQs do localStorage:', err);
+    console.error('Erro ao ler FAQs do cache em memória:', err);
   }
   return DEFAULT_FAQS_LIST;
 };
 
+export const sincronizarFaqsComMySQL = async (categoria?: string): Promise<StoredFAQItem[]> => {
+  try {
+    const res = await apiListarFaqsPhp(categoria);
+    if (Array.isArray(res?.data)) {
+      const mapped: StoredFAQItem[] = res.data.map(mapFaqFromPhp);
+      memSetJson(MEM_KEY_FAQS, mapped);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('municipal_faqs_changed'));
+        window.dispatchEvent(new Event('municipal_data_changed'));
+      }
+      return mapped;
+    }
+  } catch (err) {
+    console.warn('Incapaz de sincronizar FAQs com MySQL:', err);
+  }
+  return getStoredFaqs();
+};
+
 export const saveFaqsList = (list: StoredFAQItem[]): void => {
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_FAQS, JSON.stringify(list));
+    memSetJson(MEM_KEY_FAQS, list);
     window.dispatchEvent(new Event('municipal_faqs_changed'));
     window.dispatchEvent(new Event('municipal_data_changed'));
   } catch (err) {
@@ -2237,6 +1596,7 @@ export interface StoredEventItem {
   hora: string;
   local: string;
   imagem: string;
+  imagem_doc_id?: number | null;
   categoria: string;
   status: 'Publicado' | 'Em Revisão' | 'Rascunho';
   origem?: string;
@@ -2246,16 +1606,17 @@ export interface StoredEventItem {
   notaDevolucao?: string;
 }
 
-const LOCALSTORAGE_KEY_EVENTS = 'cacuaco_events_prod_v1';
+const MEM_KEY_EVENTS = 'cacuaco_events_prod_v1';
 
 export const DEFAULT_EVENTS_LIST: StoredEventItem[] = [];
 
 export const sincronizarEventosComMySQL = async (): Promise<StoredEventItem[]> => {
   try {
     const list = await apiListarEventos();
-    if (Array.isArray(list) && list.length > 0) {
-      localStorage.setItem(LOCALSTORAGE_KEY_EVENTS, JSON.stringify(list));
+    if (Array.isArray(list)) {
+      memSetJson(MEM_KEY_EVENTS, list);
       window.dispatchEvent(new Event('municipal_events_changed'));
+      window.dispatchEvent(new Event('municipal_data_changed'));
       return list;
     }
   } catch (err) {
@@ -2266,18 +1627,18 @@ export const sincronizarEventosComMySQL = async (): Promise<StoredEventItem[]> =
 
 export const getStoredEvents = (): StoredEventItem[] => {
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_EVENTS);
+    const stored = (_memStore.has(MEM_KEY_EVENTS) ? JSON.stringify(_memStore.get(MEM_KEY_EVENTS)) : null);
     if (stored) {
       const parsed: StoredEventItem[] = JSON.parse(stored);
       if (Array.isArray(parsed)) {
         return parsed.map(ev => ({
           ...ev,
-          imagem: sanitizarUrlImagem(ev.imagem, '/IMG-20260703-WA0032.jpg')
+          imagem: sanitizarUrlImagem(ev.imagem, '')
         }));
       }
     }
   } catch (err) {
-    console.error('Erro ao ler eventos do localStorage:', err);
+    console.error('Erro ao ler eventos do cache em memória:', err);
   }
   return DEFAULT_EVENTS_LIST;
 };
@@ -2287,44 +1648,52 @@ export const saveEventsList = (list: StoredEventItem[]): void => {
   const oldMap = new Map(oldList.map(e => [e.id, e]));
   const newMap = new Map(list.map(e => [e.id, e]));
 
-  // Detect added or edited
   list.forEach(item => {
     const oldItem = oldMap.get(item.id);
     if (!oldItem) {
-      // Novo
       apiCriarEvento({
         titulo: item.titulo,
         descricao: item.descricao,
         categoria: item.categoria,
         data: item.data,
+        hora: item.hora,
         local: item.local,
         imagem: item.imagem,
+        imagem_doc_id: item.imagem_doc_id,
         status: item.status
+      }).then((res) => {
+        if (res.success && res.id) {
+          void sincronizarEventosComMySQL();
+        }
       }).catch(e => console.warn('Erro ao criar evento remoto:', e));
     } else if (
       oldItem.titulo !== item.titulo ||
       oldItem.descricao !== item.descricao ||
       oldItem.categoria !== item.categoria ||
       oldItem.data !== item.data ||
+      oldItem.hora !== item.hora ||
       oldItem.local !== item.local ||
       oldItem.imagem !== item.imagem ||
-      oldItem.status !== item.status
+      oldItem.imagem_doc_id !== item.imagem_doc_id ||
+      oldItem.status !== item.status ||
+      oldItem.notaDevolucao !== item.notaDevolucao
     ) {
-      // Editado
       apiEditarEvento({
         id: item.id,
         titulo: item.titulo,
         descricao: item.descricao,
         categoria: item.categoria,
         data: item.data,
+        hora: item.hora,
         local: item.local,
         imagem: item.imagem,
-        status: item.status
+        imagem_doc_id: item.imagem_doc_id,
+        status: item.status,
+        notaDevolucao: item.notaDevolucao
       }).catch(e => console.warn('Erro ao editar evento remoto:', e));
     }
   });
 
-  // Detect deleted
   oldList.forEach(item => {
     if (!newMap.has(item.id)) {
       apiEliminarEvento(item.id).catch(e => console.warn('Erro ao eliminar evento remoto:', e));
@@ -2334,9 +1703,9 @@ export const saveEventsList = (list: StoredEventItem[]): void => {
   try {
     const sanitizedList = list.map(ev => ({
       ...ev,
-      imagem: sanitizarUrlImagem(ev.imagem, '/IMG-20260703-WA0032.jpg')
+      imagem: sanitizarUrlImagem(ev.imagem, '')
     }));
-    localStorage.setItem(LOCALSTORAGE_KEY_EVENTS, JSON.stringify(sanitizedList));
+    memSetJson(MEM_KEY_EVENTS, sanitizedList);
     window.dispatchEvent(new Event('municipal_events_changed'));
     window.dispatchEvent(new Event('municipal_data_changed'));
   } catch (err) {
@@ -2363,17 +1732,17 @@ export interface CentralGalleryItem {
   origemDirecaoId?: string;
 }
 
-const LOCALSTORAGE_KEY_DIRECT_GALLERY = 'cacuaco_direct_gallery_prod_v1';
+const MEM_KEY_DIRECT_GALLERY = 'cacuaco_direct_gallery_prod_v1';
 
 export const getStoredDirectGallery = (): CentralGalleryItem[] => {
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_DIRECT_GALLERY);
+    const stored = (_memStore.has(MEM_KEY_DIRECT_GALLERY) ? JSON.stringify(_memStore.get(MEM_KEY_DIRECT_GALLERY)) : null);
     if (stored) {
       const parsed: CentralGalleryItem[] = JSON.parse(stored);
       if (Array.isArray(parsed)) {
         return parsed.map(item => ({
           ...item,
-          fotoUrl: sanitizarUrlImagem(item.fotoUrl, '/IMG-20260703-WA0032.jpg')
+          fotoUrl: sanitizarUrlImagem(item.fotoUrl, '')
         }));
       }
     }
@@ -2387,9 +1756,9 @@ export const saveStoredDirectGallery = (list: CentralGalleryItem[]): void => {
   try {
     const sanitizedList = list.map(item => ({
       ...item,
-      fotoUrl: sanitizarUrlImagem(item.fotoUrl, '/IMG-20260703-WA0032.jpg')
+      fotoUrl: sanitizarUrlImagem(item.fotoUrl, '')
     }));
-    localStorage.setItem(LOCALSTORAGE_KEY_DIRECT_GALLERY, JSON.stringify(sanitizedList));
+    memSetJson(MEM_KEY_DIRECT_GALLERY, sanitizedList);
     window.dispatchEvent(new Event('municipal_gallery_changed'));
   } catch (err) {
     console.error('Erro ao guardar fotos da galeria:', err);
@@ -2411,70 +1780,9 @@ export interface AdminHeroSlide {
   dataAtualizacao?: string;
 }
 
-const LOCALSTORAGE_KEY_HERO_SLIDES = 'cacuaco_admin_hero_slides_v2';
+const MEM_KEY_HERO_SLIDES = 'cacuaco_admin_hero_slides_v2';
 
-export const INITIAL_HERO_SLIDES: AdminHeroSlide[] = [
-  {
-    id: 'sede-adm',
-    image: '/IMG-20260703-WA0032.webp',
-    tag: 'Sede Governamental',
-    title: 'ADMINISTRAÇÃO MUNICIPAL DE CACUACO',
-    subtitle: 'Trabalho contínuo, modernização dos serviços públicos e proximidade com todos os munícipes.',
-    ordem: 1,
-    ativo: true,
-    foco: 'object-center'
-  },
-  {
-    id: 'lideranca-adm',
-    image: '/adm_cacuaco_wide_hero_1790785522710.jpg',
-    tag: 'Gabinete do Administrador',
-    title: 'GOVERNAÇÃO DE PROXIMIDADE E TRANSPARÊNCIA',
-    subtitle: 'Administrador Municipal Fernando Francisco João e equipa executiva ao serviço da população.',
-    ordem: 2,
-    ativo: true,
-    foco: 'object-center'
-  },
-  {
-    id: 'visitas-obras',
-    image: '/escola_visita_1783077261303.webp',
-    tag: 'Acompanhamento & Fiscalização',
-    title: 'VISTORIAS TÉCNICAS E PROJETOS NO TERRENO',
-    subtitle: 'Acompanhamento rigoroso das obras públicas nos distritos municipais.',
-    ordem: 3,
-    ativo: true,
-    foco: 'object-center'
-  },
-  {
-    id: 'hospital-cacuaco',
-    image: '/hospital_geral_cacuaco_1783077288761.webp',
-    tag: 'Saúde Comunitária',
-    title: 'MODERNIZAÇÃO DA REDE SANITÁRIA MUNICIPAL',
-    subtitle: 'Hospital Geral de Cacuaco e unidades de cuidados primários com atendimento digno e humanizado.',
-    ordem: 4,
-    ativo: true,
-    foco: 'object-center'
-  },
-  {
-    id: 'educacao-infra',
-    image: '/escola_moderna_1783077275597.webp',
-    tag: 'Educação & Juventude',
-    title: 'EXPANSÃO DA REDE ESCOLAR E ENSINO DE QUALIDADE',
-    subtitle: 'Construção de novos complexos escolares para assegurar o futuro das nossas crianças e jovens.',
-    ordem: 5,
-    ativo: true,
-    foco: 'object-center'
-  },
-  {
-    id: 'ndala-muleba',
-    image: '/escola_ndala_muleba_1783077246437.webp',
-    tag: 'Desenvolvimento Comunitário',
-    title: 'REQUALIFICAÇÃO DAS INFRAESTRUTURAS LOCAIS',
-    subtitle: 'Intervenções ativas nos bairros para melhoria das vias, saneamento básico e iluminação pública.',
-    ordem: 6,
-    ativo: true,
-    foco: 'object-center'
-  }
-];
+export const INITIAL_HERO_SLIDES: AdminHeroSlide[] = [];
 
 export const getStoredHeroSlides = (): AdminHeroSlide[] => {
   if (_memoryCachedHeroSlides && _memoryCachedHeroSlides.length > 0) {
@@ -2482,16 +1790,13 @@ export const getStoredHeroSlides = (): AdminHeroSlide[] => {
   }
 
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_HERO_SLIDES);
+    const stored = (_memStore.has(MEM_KEY_HERO_SLIDES) ? JSON.stringify(_memStore.get(MEM_KEY_HERO_SLIDES)) : null);
     if (stored) {
       const parsed: AdminHeroSlide[] = JSON.parse(stored);
       if (Array.isArray(parsed) && parsed.length > 0) {
         const result = parsed
           .map(slide => {
-            let imgUrl = sanitizarUrlImagem(slide.image, '/IMG-20260703-WA0032.jpg');
-            if (slide.id === 'lideranca-adm' && (imgUrl.includes('fernando_francisco_joao.webp') || imgUrl.includes('fernando_francisco_joao.jpg') || imgUrl.includes('/src/assets/images/'))) {
-              imgUrl = '/adm_cacuaco_wide_hero_1790785522710.jpg';
-            }
+            let imgUrl = sanitizarUrlImagem(slide.image, '');
             if (imgUrl.startsWith('/src/assets/images/')) {
               imgUrl = imgUrl.replace('/src/assets/images/', '/');
             }
@@ -2501,6 +1806,7 @@ export const getStoredHeroSlides = (): AdminHeroSlide[] => {
               foco: slide.foco || 'object-center'
             };
           })
+          .filter(slide => Boolean(slide.image))
           .sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
         _memoryCachedHeroSlides = result;
         return result;
@@ -2509,30 +1815,28 @@ export const getStoredHeroSlides = (): AdminHeroSlide[] => {
   } catch (err) {
     console.error('Erro ao ler slides do carrossel:', err);
   }
-  const fallback = [...INITIAL_HERO_SLIDES];
-  _memoryCachedHeroSlides = fallback;
-  return fallback;
+  _memoryCachedHeroSlides = [];
+  return [];
 };
 
 export const saveStoredHeroSlides = (slides: AdminHeroSlide[]): void => {
   try {
     const limpos = slides.map(s => ({
       ...s,
-      image: sanitizarUrlImagem(s.image, '/IMG-20260703-WA0032.jpg')
+      image: sanitizarUrlImagem(s.image, '')
     }));
     _memoryCachedHeroSlides = limpos;
-    localStorage.setItem(LOCALSTORAGE_KEY_HERO_SLIDES, JSON.stringify(limpos));
+    memSetJson(MEM_KEY_HERO_SLIDES, limpos);
     window.dispatchEvent(new Event('cacuaco_hero_slides_changed'));
-    // Sincronizar em tempo real com o Cloud Firestore
-    fsSalvarHeroSlides(limpos).catch(e => console.warn('Aviso ao sincronizar carrossel com Firestore:', e));
+    
   } catch (err) {
     console.error('Erro ao guardar slides do carrossel:', err);
   }
 };
 
 export const resetStoredHeroSlides = (): AdminHeroSlide[] => {
-  saveStoredHeroSlides([...INITIAL_HERO_SLIDES]);
-  return [...INITIAL_HERO_SLIDES];
+  saveStoredHeroSlides([]);
+  return [];
 };
 
 /**
@@ -2624,17 +1928,7 @@ export const getAggregatedGallery = (): CentralGalleryItem[] => {
     }
   });
 
-  // 5. Fotos da Saúde & Hospitais (Geral Cacuaco)
-  aggregated.push({
-    id: 'gal-hospital-kibando',
-    titulo: 'Hospital Geral de Cacuaco Heróis de Kibando — Fachada Principal & Bloco Operatório',
-    categoria: 'Saúde & Hospitais',
-    origem: 'Rede de Saúde de Cacuaco',
-    fotoUrl: '/hospital_geral_cacuaco_1783077288761.jpg',
-    data: 'Unidade Hospitalar'
-  });
-
-  // 6. Direct Uploads (apenas fotos validadas e publicadas pelo Gestor de Conteúdo)
+  // 5. Direct Uploads (apenas fotos validadas e publicadas pelo Gestor de Conteúdo)
   const direct = getStoredDirectGallery().filter(item => item.status !== 'Pendente_Revisao');
   aggregated.push(...direct);
 
@@ -2857,11 +2151,11 @@ export interface CitizenProtocol {
 
 export type ProtocolItem = CitizenProtocol;
 
-const LOCALSTORAGE_KEY_PROTOCOLS = 'cacuaco_protocols_prod_v1';
+const MEM_KEY_PROTOCOLS = 'cacuaco_protocols_prod_v1';
 
 export const INITIAL_PROTOCOLS: CitizenProtocol[] = [];
 
-export const sincronizarProtocolosComFirestore = async (): Promise<CitizenProtocol[]> => {
+export const sincronizarProtocolosComMySQL = async (): Promise<CitizenProtocol[]> => {
   try {
     const remoteprots = await apiListarProtocolos();
     if (Array.isArray(remoteprots) && remoteprots.length > 0) {
@@ -2914,7 +2208,7 @@ export const sincronizarProtocolosComFirestore = async (): Promise<CitizenProtoc
             : (localExistente?.historicoTramitacao || [
               {
                 data: item.dataSubmissao || item.criado_em || new Date().toLocaleString('pt-PT'),
-                acao: 'Registado na Base de Dados Cloud Firestore',
+                acao: 'Registado na Base de Dados MySQL',
                 responsavel: item.cidadaoNome || item.cidadao_nome || 'Munícipe',
                 setor: 'Atendimento Geral'
               }
@@ -2922,28 +2216,27 @@ export const sincronizarProtocolosComFirestore = async (): Promise<CitizenProtoc
         };
       });
 
-      // Mesclar novos do Firestore com locais com deduplicação estrita garantida
+      // Mesclar novos do MySQL com locais com deduplicação estrita garantida
       const unificados = deduplicateProtocols([...novosFormatados, ...currentLocal]);
 
-      safeLocalStorageSet(LOCALSTORAGE_KEY_PROTOCOLS, unificados);
+      memSetJson(MEM_KEY_PROTOCOLS, unificados);
       window.dispatchEvent(new Event('municipal_protocols_changed'));
       return unificados;
     } else {
-      safeLocalStorageSet(LOCALSTORAGE_KEY_PROTOCOLS, []);
+      memSetJson(MEM_KEY_PROTOCOLS, []);
       window.dispatchEvent(new Event('municipal_protocols_changed'));
       return [];
     }
   } catch (err) {
-    console.warn('Incapaz de sincronizar protocolos com Firestore diretamente:', err);
+    console.warn('Incapaz de sincronizar protocolos com MySQL diretamente:', err);
   }
   return getStoredProtocols();
 };
 
-export const sincronizarProtocolosComMySQL = sincronizarProtocolosComFirestore;
 
 export const getStoredProtocols = (): CitizenProtocol[] => {
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_PROTOCOLS);
+    const stored = (_memStore.has(MEM_KEY_PROTOCOLS) ? JSON.stringify(_memStore.get(MEM_KEY_PROTOCOLS)) : null);
     if (stored) {
       const parsed = JSON.parse(stored);
       return Array.isArray(parsed) ? deduplicateProtocols(parsed) : [];
@@ -3043,21 +2336,10 @@ export const saveStoredProtocols = (list: CitizenProtocol[]): void => {
       dataUpload: string,
       origem: string
     ) => {
-      import('../utils/attachmentStorage').then(({ salvarAnexoNoStorage }) => {
-        salvarAnexoNoStorage({
-          id: storageId,
-          nome,
-          tamanho: tamanho || '1.00 MB',
-          tamanhoBytes: dataUrl.length,
-          tipoMime: tipoMime || 'application/pdf',
-          dataUrl,
-          dataUpload,
-          origem
-        }).catch(() => {});
-      }).catch(() => {});
+      // Anexos persistidos diretamente no servidor PHP (/api/v1/documentos/upload.php)
     };
 
-    // Compactar Base64 gigante para LocalStorage não estourar a cota de 5MB mantendo os IDs rastreáveis no IndexedDB
+    // Compactar Base64 gigante para cache em memória não estourar a cota de 5MB mantendo os IDs rastreáveis no IndexedDB
     const safeList = deduplicatedList.map(p => {
       const cleanProt = (p.protocolo || p.id || 'PROT').replace(/[^a-zA-Z0-9_-]/g, '_');
       const uploadDate = p.dataSubmissao || new Date().toLocaleDateString('pt-PT');
@@ -3126,7 +2408,7 @@ export const saveStoredProtocols = (list: CitizenProtocol[]): void => {
       return next;
     });
 
-    safeLocalStorageSet(LOCALSTORAGE_KEY_PROTOCOLS, safeList);
+    memSetJson(MEM_KEY_PROTOCOLS, safeList);
     window.dispatchEvent(new Event('municipal_protocols_changed'));
     window.dispatchEvent(new Event('municipal_protocolos_changed'));
   } catch (err) {
@@ -3440,7 +2722,7 @@ export const createNewProtocol = (data: {
   const updatedList = [newProtocol, ...currentProtocols];
   saveStoredProtocols(updatedList);
 
-  // Submissão imediata ao MySQL / Firestore
+  // Submissão imediata ao MySQL / MySQL
   apiCriarProtocolo({
     protocolo: numProtocolo,
     numeroProtocolo: numProtocolo,
@@ -3528,6 +2810,325 @@ export const createNewProtocol = (data: {
     detalhes: `Criado protocolo ${numProtocolo} [${data.tipoPedido || 'Atendimento'}] sobre: ${data.assunto}`
   });
 
+  return newProtocol;
+};
+
+/**
+ * Criação assíncrona oficial de protocolo:
+ * Aguarda o servidor PHP/MySQL atribuir o `numero_protocolo` definitivo ANTES de gerar o PDF e exibir ao munícipe.
+ */
+export const createNewProtocolAsync = async (
+  data: Parameters<typeof createNewProtocol>[0]
+): Promise<CitizenProtocol> => {
+  const nowStr =
+    new Date().toLocaleDateString('pt-PT') +
+    ' ' +
+    new Date().toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+
+  let destInfo: { id: string; nome: string; tipo: 'admin_geral' | 'direcao' | 'escola' };
+  if (data.canalOrigem === 'conselhos') {
+    destInfo = { id: 'atendente_geral', nome: 'Balcão Único Central (Conselhos Municipais)', tipo: 'admin_geral' };
+  } else if (data.canalOrigem === 'cmpc') {
+    destInfo = { id: 'atendente_geral', nome: 'Balcão Único Central (Canal de Denúncia CMPC)', tipo: 'admin_geral' };
+  } else if (data.canalOrigem === 'contacto_geral') {
+    destInfo = { id: 'atendente_geral', nome: 'Balcão Único Central (Atendente Geral)', tipo: 'admin_geral' };
+  } else if (data.canalOrigem === 'cadastramento' || data.dadosCriacaoEntidade?.direcaoId) {
+    const dirHint = data.dadosCriacaoEntidade?.direcaoId || 'promocao';
+    destInfo = mapearDestinoInstitucional(dirHint);
+    if (destInfo.id === 'admin_geral') {
+      destInfo = {
+        id: normalizeDirecaoId(dirHint) || 'promocao',
+        nome: data.categoria || 'Direção Municipal Competente',
+        tipo: 'direcao'
+      };
+    }
+  } else {
+    destInfo = mapearDestinoInstitucional(data.categoria || data.tipoPedido || data.assunto);
+  }
+
+  const rawDirHint = data.dadosCriacaoEntidade?.direcaoId || (data.canalOrigem === 'cadastramento' ? 'promocao' : '');
+  const canonicalDirId =
+    (rawDirHint ? normalizeDirecaoId(rawDirHint) : '') ||
+    (destInfo.id !== 'atendente_geral' && destInfo.id !== 'admin_geral'
+      ? normalizeDirecaoId(destInfo.id)
+      : destInfo.id);
+  const isAtendimentoCentral =
+    canonicalDirId === 'atendente_geral' || canonicalDirId === 'admin_geral' || canonicalDirId === 'atendimento';
+
+  const entImgsCreate = Array.from(
+    new Set(
+      [
+        data.dadosCriacaoEntidade?.foto_url,
+        ...(Array.isArray(data.dadosCriacaoEntidade?.imagens) ? data.dadosCriacaoEntidade.imagens : [])
+      ].filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+    )
+  );
+  const fotoEstabelecimento = entImgsCreate[0];
+  const dirFotoCreate =
+    data.dadosCriacaoEntidade?.director?.fotoUrl ||
+    data.dadosCriacaoEntidade?.director?.foto ||
+    data.dadosCriacaoEntidade?.responsavelFoto;
+
+  const mensagemInicialEnvio = data.dadosCriacaoEntidade
+    ? formatarMensagemCompletaFichaLicenciamento({
+        numProtocolo: 'EM-REGISTO',
+        cidadaoNome: data.cidadaoNome.trim(),
+        cidadaoTelefone: data.cidadaoTelefone.trim(),
+        cidadaoEmail: data.cidadaoEmail ? data.cidadaoEmail.trim() : undefined,
+        bi: data.bi ? data.bi.trim() : undefined,
+        distrito: data.distrito || 'Sede',
+        bairro: data.bairro || 'Vila Sede',
+        assunto: data.assunto.trim(),
+        descricaoOriginal: data.mensagem.trim(),
+        dadosCriacaoEntidade: data.dadosCriacaoEntidade,
+        setorResponsavel: destInfo.nome
+      })
+    : data.mensagem.trim();
+
+  const apiRes = await apiCriarProtocolo({
+    cidadao_nome: data.cidadaoNome.trim(),
+    cidadao_email: data.cidadaoEmail ? data.cidadaoEmail.trim() : '',
+    cidadao_telefone: data.cidadaoTelefone.trim(),
+    bi: data.bi ? data.bi.trim() : '',
+    distrito: data.distrito || 'Sede',
+    bairro: data.bairro || 'Vila Sede',
+    tipo_pedido: data.tipoPedido || 'Pedido de Informação',
+    categoria: data.categoria || 'Geral',
+    prioridade: data.prioridade || 'Média',
+    assunto: data.assunto.trim(),
+    descricao: mensagemInicialEnvio,
+    dadosCriacaoEntidade: data.dadosCriacaoEntidade,
+    anexos: data.anexos || [],
+    fotoUrl: fotoEstabelecimento,
+    canalOrigem: data.canalOrigem,
+    conselhoAlvo: data.conselhoAlvo,
+    nomeConselhoAlvo: data.nomeConselhoAlvo,
+    organizacaoRepresentada: data.organizacaoRepresentada,
+    setorResponsavel: destInfo.nome,
+    direcaoDestinoId: canonicalDirId,
+    visivelAtendenteGeral: true,
+    status: data.statusInicial || 'Recebido'
+  });
+
+  if (!apiRes?.sucesso || !apiRes.numeroProtocolo) {
+    throw new Error(apiRes?.message || 'Não foi possível registar o protocolo na base de dados oficial.');
+  }
+
+  const numProtocolo = apiRes.numeroProtocolo;
+  const protocolId = String(apiRes.id || numProtocolo);
+
+  const mensagemCompleta = data.dadosCriacaoEntidade
+    ? formatarMensagemCompletaFichaLicenciamento({
+        numProtocolo,
+        cidadaoNome: data.cidadaoNome.trim(),
+        cidadaoTelefone: data.cidadaoTelefone.trim(),
+        cidadaoEmail: data.cidadaoEmail ? data.cidadaoEmail.trim() : undefined,
+        bi: data.bi ? data.bi.trim() : undefined,
+        distrito: data.distrito || 'Sede',
+        bairro: data.bairro || 'Vila Sede',
+        assunto: data.assunto.trim(),
+        descricaoOriginal: data.mensagem.trim(),
+        dadosCriacaoEntidade: data.dadosCriacaoEntidade,
+        setorResponsavel: destInfo.nome
+      })
+    : data.mensagem.trim();
+
+  const rawEntDoc = data.dadosCriacaoEntidade?.documentoPdf;
+  const firstAnx = data.anexos && data.anexos.length > 0 ? data.anexos[0] : undefined;
+  const docAnexo = rawEntDoc
+    ? {
+        id: rawEntDoc.id || firstAnx?.id || `prot-anx-${numProtocolo}`,
+        nome: rawEntDoc.nome,
+        tamanho: rawEntDoc.tamanho,
+        dataUrl: rawEntDoc.dataUrl,
+        dataUpload: rawEntDoc.dataUpload || nowStr
+      }
+    : firstAnx
+      ? {
+          id: firstAnx.id || `prot-anx-${numProtocolo}`,
+          nome: firstAnx.nomeOriginal,
+          tamanho: firstAnx.tamanhoFormatado,
+          dataUrl: firstAnx.urlPreview,
+          dataUpload: nowStr
+        }
+      : undefined;
+
+  let fichaOficialPdf: { nome: string; tamanho: string; dataUrl?: string; dataUpload?: string } | undefined;
+  try {
+    const isConselho = data.canalOrigem === 'conselhos' || Boolean(data.conselhoAlvo);
+    const isCmpc = data.canalOrigem === 'cmpc';
+    let tituloPdf = 'FICHA OFICIAL DE ATENDIMENTO AO MUNÍCIPE';
+    let subtituloPdf = 'Sistema Integrado de Atendimento ao Munícipe de Cacuaco';
+    let prefixoPdf = 'Ficha_Atendimento';
+
+    if (isConselho) {
+      const nomeC =
+        data.nomeConselhoAlvo ||
+        (data.conselhoAlvo
+          ? `Conselho Municipal (${data.conselhoAlvo})`
+          : 'Conselho Municipal de Auscultação da Comunidade');
+      tituloPdf = 'SUBMISSÃO DE PROPOSTA - CONSELHO MUNICIPAL';
+      subtituloPdf = `${nomeC}`;
+      prefixoPdf = `Submissao_Conselho_${(data.conselhoAlvo || 'CM').replace(/[^a-zA-Z0-9]/g, '')}`;
+    } else if (isCmpc) {
+      tituloPdf = 'AUTO DE DENÚNCIA / COMUNICAÇÃO DE RISCO - CMPC';
+      subtituloPdf = 'Comissão Municipal de Proteção Civil | Canal de Denúncia';
+      prefixoPdf = 'Auto_Denuncia_CMPC';
+    } else if (data.dadosCriacaoEntidade) {
+      tituloPdf = 'FICHA OFICIAL DE REQUERIMENTO & LICENCIAMENTO';
+      subtituloPdf = 'Direção Municipal de Promoção do Desenvolvimento Económico Integrado';
+      prefixoPdf = 'Ficha_Licenciamento';
+    }
+
+    const pdfDataUrl = gerarPdfDataUrl({
+      titulo: tituloPdf,
+      subtitulo: subtituloPdf,
+      numeroProtocolo: numProtocolo,
+      canalOrigem: data.canalOrigem,
+      cidadaoNome: data.cidadaoNome.trim(),
+      cidadaoBi: data.bi?.trim(),
+      cidadaoTelefone: data.cidadaoTelefone.trim(),
+      cidadaoEmail: data.cidadaoEmail?.trim(),
+      distrito: data.distrito,
+      bairro: data.bairro,
+      assunto: data.assunto.trim(),
+      tipoRisco: isCmpc ? data.assunto.trim() : undefined,
+      conselhoDestino: isConselho ? (data.nomeConselhoAlvo || data.conselhoAlvo) : undefined,
+      organizacaoRepresentada: isConselho ? (data.organizacaoRepresentada || data.bairro) : undefined,
+      mensagem: mensagemCompleta,
+      dataSubmissao: nowStr,
+      setorResponsavel: destInfo.nome,
+      status: 'Recebido',
+      dadosCriacaoEntidade: data.dadosCriacaoEntidade
+    });
+
+    if (pdfDataUrl) {
+      fichaOficialPdf = {
+        nome: `${prefixoPdf}_${numProtocolo}.pdf`,
+        tamanho: '1.24 MB',
+        dataUrl: pdfDataUrl,
+        dataUpload: nowStr
+      };
+    }
+  } catch (e) {
+    console.warn('Aviso ao gerar Ficha Oficial no createNewProtocolAsync:', e);
+  }
+
+  const newProtocol: CitizenProtocol = {
+    id: protocolId,
+    protocolo: numProtocolo,
+    cidadaoNome: data.cidadaoNome.trim(),
+    cidadaoEmail: data.cidadaoEmail ? data.cidadaoEmail.trim() : '',
+    cidadaoTelefone: data.cidadaoTelefone.trim(),
+    bi: data.bi ? data.bi.trim() : '',
+    distrito: data.distrito || 'Sede',
+    bairro: data.bairro || 'Vila Sede',
+    tipoPedido: (data.tipoPedido as any) || 'Pedido de Informação',
+    categoria: data.categoria || 'Geral',
+    prioridade: data.prioridade || 'Média',
+    assunto: data.assunto.trim(),
+    mensagem: mensagemCompleta,
+    anexos: data.anexos || [],
+    documentoPdf: fichaOficialPdf || docAnexo,
+    documentoAnexo: docAnexo,
+    fichaOficialPdf,
+    fotoUrl: fotoEstabelecimento,
+    canalOrigem: data.canalOrigem,
+    conselhoAlvo: data.conselhoAlvo,
+    nomeConselhoAlvo: data.nomeConselhoAlvo,
+    organizacaoRepresentada: data.organizacaoRepresentada,
+    consentimentoDados: data.consentimentoDados !== undefined ? data.consentimentoDados : true,
+    dataSubmissao: nowStr,
+    setorResponsavel: destInfo.nome,
+    direcaoDestinoId: canonicalDirId,
+    visivelAtendenteGeral: true,
+    status: data.statusInicial || 'Recebido',
+    dadosCriacaoEntidade: data.dadosCriacaoEntidade
+      ? {
+          ...data.dadosCriacaoEntidade,
+          responsavelFoto: dirFotoCreate,
+          director:
+            data.dadosCriacaoEntidade.director ||
+            (dirFotoCreate
+              ? {
+                  nome: data.dadosCriacaoEntidade.responsavelNome || data.cidadaoNome.trim(),
+                  cargo: data.dadosCriacaoEntidade.responsavelCargo || 'Director / Coordenador',
+                  fotoUrl: dirFotoCreate,
+                  foto: dirFotoCreate
+                }
+              : undefined),
+          foto_url: fotoEstabelecimento || data.dadosCriacaoEntidade.foto_url,
+          imagens: entImgsCreate,
+          documentoPdf: docAnexo
+        }
+      : undefined,
+    historicoTramitacao: [
+      {
+        data: nowStr,
+        acao:
+          data.statusInicial === 'Concluído'
+            ? 'Cadastro Direto Registado e Protocolado'
+            : 'Protocolo Submetido pelo Munícipe',
+        responsavel: data.cidadaoNome,
+        setor: data.statusInicial === 'Concluído' ? destInfo.nome : 'Atendimento Geral',
+        observacao: 'Ficha oficial preenchida e registada na base de dados oficial.'
+      }
+    ]
+  };
+
+  const currentProtocols = getStoredProtocols();
+  saveStoredProtocols([newProtocol, ...currentProtocols]);
+
+  if (!data.skipComunicado) {
+    try {
+      addComunicadoInstitucional({
+        protocolo: numProtocolo,
+        fluxo: 'instituicao_para_direcao',
+        canal: 'sms',
+        urgencia: data.prioridade === 'Urgente' || data.prioridade === 'Alta' ? 'Prioritária' : 'Normal',
+        remetenteNome: data.cidadaoNome.trim(),
+        remetenteCargo: 'Munícipe / Solicitante',
+        remetenteTelefone: data.cidadaoTelefone.trim(),
+        destinatarioTipo: isAtendimentoCentral ? 'atendente' : 'direcao_setorial',
+        destinatarioNome: isAtendimentoCentral ? 'Balcão Único de Atendimento ao Munícipe' : destInfo.nome,
+        direcaoDestinoId: isAtendimentoCentral ? 'atendimento' : canonicalDirId,
+        direcaoDestinoNome: isAtendimentoCentral ? 'Balcão de Atendimento' : destInfo.nome,
+        visivelAtendenteGeral: true,
+        tipoComunicado: 'SMS de Notificação de Protocolo',
+        assunto: `REQUERIMENTO: ${numProtocolo} - ${data.assunto}`,
+        mensagem: mensagemCompleta,
+        documentoPdf: fichaOficialPdf || docAnexo,
+        anexos: newProtocol.anexos,
+        documentoAnexo: docAnexo,
+        fichaOficialPdf,
+        fotoUrl: fotoEstabelecimento,
+        cidadaoNome: data.cidadaoNome.trim(),
+        cidadaoTelefone: data.cidadaoTelefone.trim(),
+        cidadaoBairro: data.bairro || 'Cacuaco',
+        protocoloOriginal: numProtocolo,
+        smsEntregue: true,
+        smsNumeroDestino: data.cidadaoTelefone.trim(),
+        lido: false
+      });
+    } catch {}
+  }
+
+  addNotification({
+    titulo: 'Novo Requerimento de Munícipe',
+    mensagem: `Recebido novo protocolo ${numProtocolo} (${data.tipoPedido || 'Geral'}) de ${data.cidadaoNome}: "${data.assunto.slice(0, 45)}"`,
+    tipo: 'protocolo'
+  });
+
+  logAuditEvent({
+    utilizadorNome: data.cidadaoNome,
+    utilizadorEmail: data.cidadaoEmail || 'cidadao.anonimo@cacuaco.gov.ao',
+    cargo: 'Munícipe (Cidadão)',
+    acao: 'Envio de Requerimento / Novo Protocolo',
+    modulo: 'Atendimento ao Munícipe',
+    detalhes: `Criado protocolo ${numProtocolo} [${data.tipoPedido || 'Atendimento'}] sobre: ${data.assunto}`
+  });
+
+  sincronizarProtocolosComMySQL().catch(() => {});
   return newProtocol;
 };
 
@@ -3900,7 +3501,7 @@ export const convocarCidadaoParaAssinatura = (
   allProtocols[idx] = prot;
   saveStoredProtocols(allProtocols);
 
-  // Sincroniza atualização no Firestore
+  // Sincroniza atualização no MySQL
   apiEditarProtocolo({
     protocolo: prot.protocolo,
     status: novoStatus,
@@ -3909,7 +3510,7 @@ export const convocarCidadaoParaAssinatura = (
     dadosConvocatoria: prot.dadosConvocatoria,
     documentoPdf: prot.documentoPdf,
     historicoTramitacao: prot.historicoTramitacao
-  }).catch(e => console.warn('Aviso ao sincronizar convocatória no Firestore:', e));
+  }).catch(e => console.warn('Aviso ao sincronizar convocatória no MySQL:', e));
 
   // Disparo e Registo da Notificação Oficial por SMS / E-mail no sistema de comunicações
   if (envioSmsAtivo || envioEmailAtivo) {
@@ -4094,12 +3695,11 @@ export const cadastrarEntidadePorProtocolo = (
       areaSetorial = 'Serviços Municipais';
     }
 
-    const defaultDirectorImg = getDefaultDirectorPhoto(Date.now() % 5);
     const resolvedDirectorImg =
       dados.director?.fotoUrl ||
       dados.director?.foto ||
       dados.responsavelFoto ||
-      defaultDirectorImg;
+      '';
     const resolvedEntImages = Array.from(
       new Set([dados.foto_url, ...(dados.imagens || [])].filter((u): u is string => typeof u === 'string' && u.trim().length > 0))
     );
@@ -4136,17 +3736,17 @@ export const cadastrarEntidadePorProtocolo = (
       },
       responsavelNome: dados.responsavelNome || prot.cidadaoNome,
       responsavelCargo: dados.responsavelCargo || 'Director Geral / Responsável',
-      cursos_ou_servicos: dados.cursosOuServicos && dados.cursosOuServicos.length > 0 ? dados.cursosOuServicos : ['Serviços Gerais Autorizados'],
-      infraestruturas: dados.infraestruturas && dados.infraestruturas.length > 0 ? dados.infraestruturas : ['Instalações Aprovadas por Vistoria'],
+      cursos_ou_servicos: dados.cursosOuServicos && dados.cursosOuServicos.length > 0 ? dados.cursosOuServicos : [],
+      infraestruturas: dados.infraestruturas && dados.infraestruturas.length > 0 ? dados.infraestruturas : [],
       estatisticas: {
-        utentes_alunos_qtd: dados.capacidadeQtd || 100,
-        funcionarios_qtd: Math.max(5, Math.round((dados.capacidadeQtd || 100) / 25)),
-        salas_ou_leitos_qtd: Math.max(2, Math.round((dados.capacidadeQtd || 100) / 40))
+        utentes_alunos_qtd: dados.capacidadeQtd || 0,
+        funcionarios_qtd: dados.capacidadeQtd ? Math.max(1, Math.round(dados.capacidadeQtd / 25)) : 0,
+        salas_ou_leitos_qtd: dados.capacidadeQtd ? Math.max(1, Math.round(dados.capacidadeQtd / 40)) : 0
       },
       contactos: {
-        telefone: dados.telefone || prot.cidadaoTelefone || '+244 923 000 000',
-        email: dados.email || prot.cidadaoEmail || 'geral@cacuaco.gov.ao',
-        horario_atendimento: (dados.turnosOuHorario && dados.turnosOuHorario.join(', ')) || '08:00 - 17:00'
+        telefone: dados.telefone || prot.cidadaoTelefone || '',
+        email: dados.email || prot.cidadaoEmail || '',
+        horario_atendimento: (dados.turnosOuHorario && dados.turnosOuHorario.join(', ')) || ''
       },
       foto_url: resolvedEntImages[0] || dados.foto_url || resolvedDirectorImg,
       imagens: resolvedEntImages,
@@ -4181,17 +3781,17 @@ export const cadastrarEntidadePorProtocolo = (
             estado: 'Em Exercício de Funções'
           }
         ],
-        cursos: dados.cursosOuServicos && dados.cursosOuServicos.length > 0 ? dados.cursosOuServicos : ['Ensino Geral Regular'],
-        infraestruturas: dados.infraestruturas && dados.infraestruturas.length > 0 ? dados.infraestruturas : ['Salas de Aula Climatizadas'],
+        cursos: dados.cursosOuServicos && dados.cursosOuServicos.length > 0 ? dados.cursosOuServicos : [],
+        infraestruturas: dados.infraestruturas && dados.infraestruturas.length > 0 ? dados.infraestruturas : [],
         estatisticas: {
-          alunos_qtd: dados.capacidadeQtd || 500,
-          funcionarios_qtd: Math.max(8, Math.round((dados.capacidadeQtd || 500) / 25)),
-          salas_qtd: Math.max(4, Math.round((dados.capacidadeQtd || 500) / 40))
+          alunos_qtd: dados.capacidadeQtd || 0,
+          funcionarios_qtd: dados.capacidadeQtd ? Math.max(1, Math.round(dados.capacidadeQtd / 25)) : 0,
+          salas_qtd: dados.capacidadeQtd ? Math.max(1, Math.round(dados.capacidadeQtd / 40)) : 0
         },
         contactos: {
-          telefone: dados.telefone || prot.cidadaoTelefone || '+244 923 000 000',
-          email: dados.email || prot.cidadaoEmail || 'geral.escola@cacuaco.gov.ao',
-          horario_atendimento: '07:30 - 18:00'
+          telefone: dados.telefone || prot.cidadaoTelefone || '',
+          email: dados.email || prot.cidadaoEmail || '',
+          horario_atendimento: (dados.turnosOuHorario && dados.turnosOuHorario.join(', ')) || ''
         },
         foto_url: dados.foto_url,
         imagens: dados.foto_url ? [dados.foto_url, ...(dados.imagens || [])] : (dados.imagens || []),
@@ -4209,30 +3809,26 @@ export const cadastrarEntidadePorProtocolo = (
         name: dados.nomeEntidade,
         type: (dados.tipoGestao as any) || 'privada',
         category: dados.nivelEnsinoOuEspecialidade || (isHospital ? 'Hospital Geral' : 'Centro de Saúde de Referência'),
-        rating: 5.0,
+        rating: 0,
         statusText: 'Licenciado e Em Funcionamento',
         location: {
-          district: dados.distrito || prot.distrito || 'Sede',
-          neighborhood: dados.bairro || prot.bairro || 'Vila Sede',
-          street: dados.rua || 'Avenida Principal'
+          district: dados.distrito || prot.distrito || '',
+          neighborhood: dados.bairro || prot.bairro || '',
+          street: dados.rua || ''
         },
-        doctors: [
-          { role: 'Direção Clínica', count: 1 },
-          { role: 'Médicos de Clínica Geral', count: Math.max(2, Math.round((dados.capacidadeQtd || 20) / 10)) },
-          { role: 'Enfermeiros de Turno', count: Math.max(4, Math.round((dados.capacidadeQtd || 20) / 4)) }
-        ],
-        services: dados.cursosOuServicos && dados.cursosOuServicos.length > 0 ? dados.cursosOuServicos : ['Consultas Gerais', 'Enfermagem', 'Triagem'],
-        infrastructures: dados.infraestruturas && dados.infraestruturas.length > 0 ? dados.infraestruturas : ['Gabinete de Consulta', 'Sala de Observação'],
+        doctors: [],
+        services: dados.cursosOuServicos && dados.cursosOuServicos.length > 0 ? dados.cursosOuServicos : [],
+        infrastructures: dados.infraestruturas && dados.infraestruturas.length > 0 ? dados.infraestruturas : [],
         statistics: {
-          bedsCount: dados.capacidadeQtd || 20,
-          dailyConsultations: Math.max(30, (dados.capacidadeQtd || 20) * 3),
-          doctorsCount: Math.max(3, Math.round((dados.capacidadeQtd || 20) / 8)),
-          nursesCount: Math.max(6, Math.round((dados.capacidadeQtd || 20) / 3))
+          bedsCount: dados.capacidadeQtd || 0,
+          dailyConsultations: dados.capacidadeQtd ? dados.capacidadeQtd * 3 : 0,
+          doctorsCount: dados.capacidadeQtd ? Math.max(1, Math.round(dados.capacidadeQtd / 8)) : 0,
+          nursesCount: dados.capacidadeQtd ? Math.max(1, Math.round(dados.capacidadeQtd / 3)) : 0
         },
         contacts: {
-          phone: dados.telefone || prot.cidadaoTelefone || '+244 923 000 000',
-          email: dados.email || prot.cidadaoEmail || 'saude.unidade@cacuaco.gov.ao',
-          hours: dados.turnosOuHorario && dados.turnosOuHorario.length > 0 ? dados.turnosOuHorario.join(' | ') : 'Segunda a Sábado 08:00 - 18:00'
+          phone: dados.telefone || prot.cidadaoTelefone || '',
+          email: dados.email || prot.cidadaoEmail || '',
+          hours: dados.turnosOuHorario && dados.turnosOuHorario.length > 0 ? dados.turnosOuHorario.join(' | ') : ''
         },
         directorNome: dados.responsavelNome || prot.cidadaoNome,
         directorCargo: dados.responsavelCargo || 'Diretor Clínico',
@@ -4275,26 +3871,26 @@ export const cadastrarEntidadePorProtocolo = (
         rua: dados.rua || 'Rua Principal',
         responsavelNome: dados.responsavelNome || prot.cidadaoNome,
         responsavelCargo: dados.responsavelCargo || 'Director / Responsável',
-        responsavelFoto: defaultDirectorImg,
-        fotoUrl: defaultDirectorImg,
+        responsavelFoto: resolvedDirectorImg,
+        fotoUrl: resolvedDirectorImg,
         director: {
           nome: dados.responsavelNome || prot.cidadaoNome,
           cargo: dados.responsavelCargo || 'Director / Responsável',
-          fotoUrl: defaultDirectorImg,
-          foto: defaultDirectorImg
+          fotoUrl: resolvedDirectorImg,
+          foto: resolvedDirectorImg
         },
-        telefone: dados.telefone || prot.cidadaoTelefone || '+244 923 000 000',
-        email: dados.email || prot.cidadaoEmail || 'geral@cacuaco.gov.ao',
-        horario: dados.turnosOuHorario && dados.turnosOuHorario.length > 0 ? dados.turnosOuHorario.join(' | ') : '08:00 - 17:00',
+        telefone: dados.telefone || prot.cidadaoTelefone || '',
+        email: dados.email || prot.cidadaoEmail || '',
+        horario: dados.turnosOuHorario && dados.turnosOuHorario.length > 0 ? dados.turnosOuHorario.join(' | ') : '',
         foto_url: dados.foto_url,
         imagens: dados.foto_url ? [dados.foto_url, ...(dados.imagens || [])] : (dados.imagens || []),
         status: 'Ativo',
         indicadorPrincipal: {
-          valor: dados.capacidadeQtd || (dados.tipoEntidade === 'mercado' ? 250 : 50),
+          valor: dados.capacidadeQtd || 0,
           rotulo: defaultRotuloMap[dirConfigId] || 'Capacidade / Utentes'
         },
-        servicos: dados.cursosOuServicos && dados.cursosOuServicos.length > 0 ? dados.cursosOuServicos : ['Atendimento e Serviços Licenciados'],
-        infraestruturas: dados.infraestruturas && dados.infraestruturas.length > 0 ? dados.infraestruturas : ['Instalações Homologadas'],
+        servicos: dados.cursosOuServicos && dados.cursosOuServicos.length > 0 ? dados.cursosOuServicos : [],
+        infraestruturas: dados.infraestruturas && dados.infraestruturas.length > 0 ? dados.infraestruturas : [],
         detalhesTexto: dados.observacoesTecnicas || `Instituição regularizada e homologada sob o processo oficial ${prot.protocolo} na ${dirConfig.nomeDirecao}.`,
         nifOuAlvara: `LIC-${dirConfigId.toUpperCase().slice(0, 4)}-${prot.protocolo.slice(-6)}`
       });
@@ -4400,13 +3996,13 @@ export interface AuditLogEntry {
   ipOrigem?: string;
 }
 
-const LOCALSTORAGE_KEY_AUDIT = 'cacuaco_audit_logs_prod_v1';
+const MEM_KEY_AUDIT = 'cacuaco_audit_logs_prod_v1';
 
 export const INITIAL_AUDIT_LOGS: AuditLogEntry[] = [];
 
 export const getStoredAuditLogs = (): AuditLogEntry[] => {
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_AUDIT);
+    const stored = (_memStore.has(MEM_KEY_AUDIT) ? JSON.stringify(_memStore.get(MEM_KEY_AUDIT)) : null);
     if (stored) return JSON.parse(stored);
   } catch (err) {
     console.error('Erro ao ler logs de auditoria:', err);
@@ -4435,13 +4031,13 @@ export const logAuditEvent = (data: {
     acao: data.acao,
     modulo: data.modulo,
     detalhes: data.detalhes,
-    ipOrigem: '197.218.42.' + Math.floor(10 + Math.random() * 90)
+    ipOrigem: 'local'
   };
 
   const current = getStoredAuditLogs();
   const updated = [entry, ...current].slice(0, 100); // Guarda os últimos 100 eventos
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_AUDIT, JSON.stringify(updated));
+    memSetJson(MEM_KEY_AUDIT, updated);
     window.dispatchEvent(new Event('municipal_audit_changed'));
   } catch (err) {
     console.error('Erro ao registar auditoria:', err);
@@ -4468,13 +4064,13 @@ export interface SystemNotification {
   lida: boolean;
 }
 
-const LOCALSTORAGE_KEY_NOTIFICATIONS = 'cacuaco_notifications_prod_v1';
+const MEM_KEY_NOTIFICATIONS = 'cacuaco_notifications_prod_v1';
 
 export const INITIAL_NOTIFICATIONS: SystemNotification[] = [];
 
 export const getStoredNotifications = (): SystemNotification[] => {
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_NOTIFICATIONS);
+    const stored = (_memStore.has(MEM_KEY_NOTIFICATIONS) ? JSON.stringify(_memStore.get(MEM_KEY_NOTIFICATIONS)) : null);
     if (stored) return JSON.parse(stored);
   } catch (err) {
     console.error('Erro ao ler notificações:', err);
@@ -4499,7 +4095,7 @@ export const addNotification = (data: {
   const current = getStoredNotifications();
   const updated = [newNotif, ...current].slice(0, 50);
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_NOTIFICATIONS, JSON.stringify(updated));
+    memSetJson(MEM_KEY_NOTIFICATIONS, updated);
     window.dispatchEvent(new Event('municipal_notifications_changed'));
   } catch (err) {
     console.error('Erro ao adicionar notificação:', err);
@@ -4510,7 +4106,7 @@ export const markAllNotificationsAsRead = (): void => {
   const current = getStoredNotifications();
   const updated = current.map(n => ({ ...n, lida: true }));
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_NOTIFICATIONS, JSON.stringify(updated));
+    memSetJson(MEM_KEY_NOTIFICATIONS, updated);
     window.dispatchEvent(new Event('municipal_notifications_changed'));
   } catch (err) {
     console.error('Erro ao marcar notificações como lidas:', err);
@@ -4535,13 +4131,13 @@ export interface StoredDocumentFile {
   descricao: string;
 }
 
-const LOCALSTORAGE_KEY_DOCUMENTS = 'cacuaco_documents_prod_v1';
+const MEM_KEY_DOCUMENTS = 'cacuaco_documents_prod_v1';
 
 export const INITIAL_DOCUMENTS: StoredDocumentFile[] = [];
 
 export const getStoredDocuments = (): StoredDocumentFile[] => {
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_DOCUMENTS);
+    const stored = (_memStore.has(MEM_KEY_DOCUMENTS) ? JSON.stringify(_memStore.get(MEM_KEY_DOCUMENTS)) : null);
     if (stored) return JSON.parse(stored);
   } catch (err) {
     console.error('Erro ao ler documentos:', err);
@@ -4551,7 +4147,7 @@ export const getStoredDocuments = (): StoredDocumentFile[] => {
 
 export const saveStoredDocuments = (list: StoredDocumentFile[]): void => {
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_DOCUMENTS, JSON.stringify(list));
+    memSetJson(MEM_KEY_DOCUMENTS, list);
     window.dispatchEvent(new Event('municipal_documents_changed'));
   } catch (err) {
     console.error('Erro ao guardar documentos:', err);
@@ -4592,13 +4188,13 @@ export interface TransportRequestItem {
   dataAtualizacao?: string;
 }
 
-const LOCALSTORAGE_KEY_TRANSPORTS = 'cacuaco_transporte_pedidos_prod_v1';
+const MEM_KEY_TRANSPORTS = 'cacuaco_transporte_pedidos_prod_v1';
 
 export const INITIAL_TRANSPORT_REQUESTS: TransportRequestItem[] = [];
 
 export const getStoredTransportRequests = (): TransportRequestItem[] => {
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_TRANSPORTS);
+    const stored = (_memStore.has(MEM_KEY_TRANSPORTS) ? JSON.stringify(_memStore.get(MEM_KEY_TRANSPORTS)) : null);
     if (stored) return JSON.parse(stored);
   } catch (err) {
     console.error('Erro ao ler pedidos de transportes:', err);
@@ -4608,7 +4204,7 @@ export const getStoredTransportRequests = (): TransportRequestItem[] => {
 
 export const saveStoredTransportRequests = (list: TransportRequestItem[]): void => {
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_TRANSPORTS, JSON.stringify(list));
+    memSetJson(MEM_KEY_TRANSPORTS, list);
     window.dispatchEvent(new Event('municipal_transport_requests_changed'));
   } catch (err) {
     console.error('Erro ao guardar pedidos de transportes:', err);
@@ -4619,7 +4215,7 @@ export const createTransportRequest = (
   data: Omit<TransportRequestItem, 'id' | 'protocolo' | 'dataCriacao' | 'horaCriacao' | 'estado'>
 ): TransportRequestItem => {
   const currentList = getStoredTransportRequests();
-  const nextNum = currentList.length + 46;
+  const nextNum = currentList.length + 1;
   const numFormatted = String(nextNum).padStart(4, '0');
   const now = new Date();
   const dateStr = now.toLocaleDateString('pt-PT', { day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -4667,279 +4263,13 @@ export const updateTransportRequestStatus = (
 
 export type { UserAccountItem };
 
-const LOCALSTORAGE_KEY_USERS = 'cacuaco_municipal_users_prod_v1';
+const MEM_KEY_USERS = 'cacuaco_municipal_users_prod_v1';
 
-export const INITIAL_USERS: UserAccountItem[] = [
-  {
-    id: 1,
-    nome: 'Francisco João',
-    email: 'admin.geral@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Administrador Municipal',
-    nivel: 'admin_geral',
-    ambitoTipo: 'municipio',
-    permissoes: ['visualizar'],
-    modulosAutorizados: ['todas'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  },
-  {
-    id: 2,
-    nome: 'Bruno João',
-    email: 'admin.adjunto@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Administrador Técnico',
-    nivel: 'admin_auxiliar',
-    ambitoTipo: 'municipio',
-    permissoes: ['visualizar', 'criar', 'editar', 'eliminar', 'aprovar', 'administrar'],
-    modulosAutorizados: ['todas'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  },
-  {
-    id: 3,
-    nome: 'Prof. Manuel Kiala',
-    email: 'gestor.educacao@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Diretor Municipal da Educação',
-    nivel: 'gestor_direcao',
-    ambitoTipo: 'direcao',
-    direcaoId: 'educacao',
-    areaSetorial: 'Educação',
-    direcaoNome: 'Educação',
-    permissoes: ['visualizar', 'criar', 'editar', 'eliminar', 'aprovar'],
-    modulosAutorizados: ['escolas', 'protocolos'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  },
-  {
-    id: 4,
-    nome: 'Gestor de Direção',
-    email: 'gestor.direcao@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Diretor Municipal da Educação',
-    nivel: 'gestor_direcao',
-    ambitoTipo: 'direcao',
-    direcaoId: 'educacao',
-    areaSetorial: 'Educação',
-    direcaoNome: 'Educação',
-    permissoes: ['visualizar', 'criar', 'editar', 'eliminar', 'aprovar'],
-    modulosAutorizados: ['escolas', 'protocolos'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  },
-  {
-    id: 5,
-    nome: 'Dra. Isabel Santos',
-    email: 'gestor.saude@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Diretora Municipal da Saúde',
-    nivel: 'gestor_direcao',
-    ambitoTipo: 'direcao',
-    direcaoId: 'saude',
-    areaSetorial: 'Saúde',
-    direcaoNome: 'Saúde',
-    permissoes: ['visualizar', 'criar', 'editar', 'eliminar', 'aprovar'],
-    modulosAutorizados: ['hospitais', 'protocolos'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  },
-  {
-    id: 6,
-    nome: 'Eng. António Mateus',
-    email: 'gestor.transportes@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Diretor Municipal dos Transportes, Tráfego e Mobilidade',
-    nivel: 'gestor_direcao',
-    ambitoTipo: 'direcao',
-    direcaoId: 'transportes',
-    areaSetorial: 'Transportes',
-    direcaoNome: 'Transportes, Tráfego e Mobilidade',
-    permissoes: ['visualizar', 'criar', 'editar', 'eliminar', 'aprovar'],
-    modulosAutorizados: ['transportes', 'protocolos'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  },
-  {
-    id: 7,
-    nome: 'Dr. Paulo Kassoma',
-    email: 'gestor.promocao@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Diretor Municipal de Promoção Económica e Desenvolvimento',
-    nivel: 'gestor_direcao',
-    ambitoTipo: 'direcao',
-    direcaoId: 'promocao',
-    areaSetorial: 'Promoção Económica',
-    direcaoNome: 'Promoção Económica e Desenvolvimento',
-    permissoes: ['visualizar', 'criar', 'editar', 'eliminar', 'aprovar'],
-    modulosAutorizados: ['promocao', 'protocolos'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  },
-  {
-    id: 8,
-    nome: 'Comandante José Bernardo',
-    email: 'gestor.fiscalizacao@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Diretor Municipal da Fiscalização e Segurança Comunitária',
-    nivel: 'gestor_direcao',
-    ambitoTipo: 'direcao',
-    direcaoId: 'fiscalizacao',
-    areaSetorial: 'Fiscalização',
-    direcaoNome: 'Fiscalização e Segurança Comunitária',
-    permissoes: ['visualizar', 'criar', 'editar', 'eliminar', 'aprovar'],
-    modulosAutorizados: ['fiscalizacao', 'protocolos'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  },
-  {
-    id: 9,
-    nome: 'Eng. Maria da Graça',
-    email: 'gestor.agricultura@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Diretora Municipal da Agricultura, Pecuária e Pescas',
-    nivel: 'gestor_direcao',
-    ambitoTipo: 'direcao',
-    direcaoId: 'agricultura',
-    areaSetorial: 'Agricultura',
-    direcaoNome: 'Agricultura, Pecuária e Pescas',
-    permissoes: ['visualizar', 'criar', 'editar', 'eliminar', 'aprovar'],
-    modulosAutorizados: ['agricultura', 'protocolos'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  },
-  {
-    id: 10,
-    nome: 'Dra. Rosa Neto',
-    email: 'gestor.social@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Diretora Municipal da Ação Social, Cultura e Desportos',
-    nivel: 'gestor_direcao',
-    ambitoTipo: 'direcao',
-    direcaoId: 'social',
-    areaSetorial: 'Ação Social',
-    direcaoNome: 'Ação Social, Cultura, Turismo, Juventude e Desportos',
-    permissoes: ['visualizar', 'criar', 'editar', 'eliminar', 'aprovar'],
-    modulosAutorizados: ['social', 'protocolos'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  },
-  {
-    id: 11,
-    nome: 'Eng. Domingos Pascoal',
-    email: 'gestor.obras@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Diretor Municipal de Infraestruturas, Urbanismo e Habitação',
-    nivel: 'gestor_direcao',
-    ambitoTipo: 'direcao',
-    direcaoId: 'obras',
-    areaSetorial: 'Infraestruturas',
-    direcaoNome: 'Infraestruturas, Urbanismo e Habitação',
-    permissoes: ['visualizar', 'criar', 'editar', 'eliminar', 'aprovar'],
-    modulosAutorizados: ['infraestruturas', 'protocolos'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  },
-  {
-    id: 12,
-    nome: 'Dra. Filomena Vaz',
-    email: 'gestor.ambiente@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Diretora Municipal do Ambiente e Saneamento',
-    nivel: 'gestor_direcao',
-    ambitoTipo: 'direcao',
-    direcaoId: 'ambiente',
-    areaSetorial: 'Ambiente',
-    direcaoNome: 'Ambiente, Gestão de Resíduos e Saneamento',
-    permissoes: ['visualizar', 'criar', 'editar', 'eliminar', 'aprovar'],
-    modulosAutorizados: ['ambiente', 'protocolos'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  },
-  {
-    id: 13,
-    nome: 'Eng. Lucas Baptista',
-    email: 'gestor.energia@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Diretor Municipal de Energia e Águas',
-    nivel: 'gestor_direcao',
-    ambitoTipo: 'direcao',
-    direcaoId: 'energia',
-    areaSetorial: 'Energia e Águas',
-    direcaoNome: 'Energia e Águas',
-    permissoes: ['visualizar', 'criar', 'editar', 'eliminar', 'aprovar'],
-    modulosAutorizados: ['energia', 'protocolos'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  },
-  {
-    id: 14,
-    nome: 'Helena Carvalho',
-    email: 'gestor.conteudo@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Administradora da Plataforma Digital',
-    nivel: 'admin_plataforma',
-    ambitoTipo: 'municipio',
-    permissoes: ['visualizar', 'criar', 'editar', 'eliminar', 'aprovar', 'administrar'],
-    modulosAutorizados: ['comunicacao', 'noticias', 'carrossel', 'galeria', 'configuracoes'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  },
-  {
-    id: 15,
-    nome: 'Prof. António Bernardo',
-    email: 'coordenador.escola4002@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Coordenador de Instituição (Escola Primária Nº 4002)',
-    nivel: 'coordenador_instituicao',
-    ambitoTipo: 'instituicao',
-    direcaoId: 'educacao',
-    areaSetorial: 'Educação',
-    direcaoNome: 'Educação',
-    instituicoesIds: ['escola-4002'],
-    instituicaoDesignada: 'Escola Primária Nº 4002 - Mutu Ya Kevela',
-    permissoes: ['visualizar', 'editar'],
-    modulosAutorizados: ['escolas'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  },
-  {
-    id: 16,
-    nome: 'Dra. Teresa Domingos',
-    email: 'coordenador.hospital@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Coordenadora de Instituição (Hospital Municipal de Cacuaco)',
-    nivel: 'coordenador_instituicao',
-    ambitoTipo: 'instituicao',
-    direcaoId: 'saude',
-    areaSetorial: 'Saúde',
-    direcaoNome: 'Saúde',
-    instituicoesIds: ['hospital-cacuaco'],
-    instituicaoDesignada: 'Hospital Municipal de Cacuaco',
-    permissoes: ['visualizar', 'editar'],
-    modulosAutorizados: ['hospitais'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  },
-  {
-    id: 17,
-    nome: 'Secretaria Geral',
-    email: 'secretariageral@cacuaco.gov.ao',
-    senha: 'admin',
-    cargo: 'Técnica da Secretaria Geral',
-    nivel: 'secretaria_geral',
-    ambitoTipo: 'municipio',
-    areaSetorial: 'Secretaria Geral',
-    direcaoNome: 'Secretaria Geral',
-    permissoes: ['visualizar', 'editar', 'criar'],
-    modulosAutorizados: ['atendimento', 'protocolos', 'servicos', 'mensagens'],
-    status: 'Ativa',
-    ultimoAcesso: 'Ativo agora'
-  }
-];
+// Credenciais e contas administrativas residem exclusivamente no MySQL (sem contas demo em código)
+const EMPTY_USERS_LIST: UserAccountItem[] = [];
 
 export const deduplicateAndNormalizeUsers = (list: UserAccountItem[]): UserAccountItem[] => {
-  if (!Array.isArray(list)) return INITIAL_USERS;
+  if (!Array.isArray(list)) return EMPTY_USERS_LIST;
 
   const filtered = list
     .filter(u => (u.nivel as string) !== 'visualizador')
@@ -4980,7 +4310,7 @@ export const deduplicateAndNormalizeUsers = (list: UserAccountItem[]): UserAccou
       platUsers.find(u => u.email.toLowerCase().includes('gestor.conteudo') || u.email.toLowerCase().includes('admin.plataforma') || u.nome.toLowerCase().includes('helena')) ||
       platUsers[0];
   } else {
-    primaryPlat = INITIAL_USERS.find(u => u.nivel === 'admin_plataforma');
+    primaryPlat = undefined;
   }
 
   let platAdded = false;
@@ -5007,9 +4337,7 @@ export const deduplicateAndNormalizeUsers = (list: UserAccountItem[]): UserAccou
 
   // Garantir Administrador Geral, Secretaria Geral e Admin Técnico
   const hasAdminGeral = deduped.some(u => u.nivel === 'admin_geral' || (u.email || '').toLowerCase().includes('admin.geral'));
-  if (!hasAdminGeral) {
-    deduped.unshift(INITIAL_USERS[0]);
-  }
+  
 
   const hasSecGeral = deduped.some(
     u =>
@@ -5020,31 +4348,29 @@ export const deduplicateAndNormalizeUsers = (list: UserAccountItem[]): UserAccou
       (u.email || '').toLowerCase().includes('atendente')
   );
   if (!hasSecGeral) {
-    const secUser = INITIAL_USERS.find(u => u.id === 17);
+    const secUser = undefined;
     if (secUser) deduped.push(secUser);
   }
 
   const hasAdminAux = deduped.some(u => u.nivel === 'admin_auxiliar' || (u.email || '').toLowerCase().includes('admin.adjunto'));
-  if (!hasAdminAux && INITIAL_USERS[1]) {
-    deduped.push(INITIAL_USERS[1]);
-  }
+  
 
   return deduped;
 };
 
-export const sincronizarUtilizadoresComFirestore = async (): Promise<UserAccountItem[]> => {
+export const sincronizarUtilizadoresComMySQL = async (): Promise<UserAccountItem[]> => {
   try {
     const list = await apiListarUtilizadores();
     const current = getStoredUsers();
     const map = new Map<string, UserAccountItem>();
 
     // 1. Contas padrão do sistema
-    INITIAL_USERS.forEach(u => map.set(u.email.toLowerCase().trim(), u));
+    
 
     // 2. Contas locais
     current.forEach(u => map.set(u.email.toLowerCase().trim(), u));
 
-    // 3. Contas do Firestore
+    // 3. Contas do MySQL
     if (Array.isArray(list) && list.length > 0) {
       list.forEach((u: any, idx: number) => {
         const emailKey = String(u.email || '').toLowerCase().trim();
@@ -5070,7 +4396,7 @@ export const sincronizarUtilizadoresComFirestore = async (): Promise<UserAccount
           id: u.id || existing?.id || (idx + 100),
           nome: u.nome || existing?.nome || 'Utilizador',
           email: u.email || existing?.email || '',
-          senha: u.senha || existing?.senha || 'admin',
+          senha: u.senha || existing?.senha || '',
           cargo: u.cargo || existing?.cargo || 'Técnico Administrativo',
           nivel: userNivel as any,
           ambitoTipo: (isCoordenadorPerfil ? 'instituicao' : userAmbito) as any,
@@ -5088,29 +4414,20 @@ export const sincronizarUtilizadoresComFirestore = async (): Promise<UserAccount
       });
     }
 
-    // 4. Garantir que todas as contas padrão existem no Firestore
-    const remoteEmailSet = new Set((list || []).map((u: any) => String(u.email || '').toLowerCase().trim()));
-    for (const u of INITIAL_USERS) {
-      if (!remoteEmailSet.has(u.email.toLowerCase().trim())) {
-        apiCriarUtilizador(u).catch(() => {});
-      }
-    }
-
     const merged = deduplicateAndNormalizeUsers(Array.from(map.values()));
-    localStorage.setItem(LOCALSTORAGE_KEY_USERS, JSON.stringify(merged));
+    memSetJson(MEM_KEY_USERS, merged);
     window.dispatchEvent(new Event('municipal_users_changed'));
     return merged;
   } catch (err) {
-    console.warn('Incapaz de sincronizar utilizadores com Firestore:', err);
+    console.warn('Incapaz de sincronizar utilizadores com MySQL:', err);
   }
   return getStoredUsers();
 };
 
-export const sincronizarUtilizadoresComMySQL = sincronizarUtilizadoresComFirestore;
 
 export const getStoredUsers = (): UserAccountItem[] => {
   try {
-    const stored = localStorage.getItem(LOCALSTORAGE_KEY_USERS);
+    const stored = (_memStore.has(MEM_KEY_USERS) ? JSON.stringify(_memStore.get(MEM_KEY_USERS)) : null);
     if (stored) {
       let parsed: UserAccountItem[] = JSON.parse(stored);
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -5133,10 +4450,7 @@ export const getStoredUsers = (): UserAccountItem[] => {
             adminGeral.email = 'admin.geral@cacuaco.gov.ao';
             updated = true;
           }
-        } else {
-          parsed.unshift(INITIAL_USERS[0]);
-          updated = true;
-        }
+        } 
 
         // 2. Secretaria Geral (antigo Atendente / Balcão Único)
         const secGeral = parsed.find(u => 
@@ -5158,7 +4472,7 @@ export const getStoredUsers = (): UserAccountItem[] => {
             updated = true;
           }
         } else {
-          const secGeralUser = INITIAL_USERS.find(u => u.id === 17);
+          const secGeralUser = undefined;
           if (secGeralUser) parsed.push(secGeralUser);
           updated = true;
         }
@@ -5182,7 +4496,7 @@ export const getStoredUsers = (): UserAccountItem[] => {
 
         const normalized = deduplicateAndNormalizeUsers(parsed);
         if (updated || normalized.length !== parsed.length) {
-          localStorage.setItem(LOCALSTORAGE_KEY_USERS, JSON.stringify(normalized));
+          memSetJson(MEM_KEY_USERS, normalized);
         }
         return normalized;
       }
@@ -5190,12 +4504,12 @@ export const getStoredUsers = (): UserAccountItem[] => {
   } catch (err) {
     console.error('Erro ao ler utilizadores:', err);
   }
-  return INITIAL_USERS;
+  return EMPTY_USERS_LIST;
 };
 
 export const saveStoredUsers = (list: UserAccountItem[]): void => {
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_USERS, JSON.stringify(list));
+    memSetJson(MEM_KEY_USERS, list);
     window.dispatchEvent(new Event('municipal_users_changed'));
   } catch (err) {
     console.error('Erro ao guardar utilizadores:', err);
@@ -5244,7 +4558,7 @@ export const createStoredUser = (user: Omit<UserAccountItem, 'id'> & { id?: numb
     id: userId,
     nome: user.nome,
     email: cleanEmail,
-    senha: user.senha || 'admin',
+    senha: user.senha || '',
     cargo: user.cargo,
     nivel: normalizedNivel,
     ambito: isCoordenadorPerfil ? 'instituicao' : user.ambitoTipo,
@@ -5256,7 +4570,7 @@ export const createStoredUser = (user: Omit<UserAccountItem, 'id'> & { id?: numb
     permissoes: user.permissoes,
     modulosAutorizados: user.modulosAutorizados,
     status: newUser.status
-  }).catch(e => console.warn('Erro ao registar utilizador no Firestore:', e));
+  }).catch(e => console.warn('Erro ao registar utilizador no MySQL:', e));
 
   return newUser;
 };
@@ -5305,7 +4619,7 @@ export const updateStoredUser = (id: number | string, updates: Partial<UserAccou
       permissoes: target.permissoes,
       modulosAutorizados: target.modulosAutorizados,
       foto: target.foto
-    }).catch(e => console.warn('Erro ao editar utilizador no Firestore:', e));
+    }).catch(e => console.warn('Erro ao editar utilizador no MySQL:', e));
   }
 };
 
@@ -5320,66 +4634,14 @@ export const deleteStoredUser = (id: number | string, email?: string): void => {
   saveStoredUsers(updated);
 
   if (targetEmail) {
-    apiEliminarUtilizador(targetEmail).catch(e => console.warn('Erro ao eliminar utilizador no Firestore por email:', e));
+    apiEliminarUtilizador(targetEmail).catch(e => console.warn('Erro ao eliminar utilizador no MySQL por email:', e));
   }
   if (id) {
-    apiEliminarUtilizador(id).catch(e => console.warn('Erro ao eliminar utilizador no Firestore por id:', e));
+    apiEliminarUtilizador(id).catch(e => console.warn('Erro ao eliminar utilizador no MySQL por id:', e));
   }
 };
 
-export const authenticateUser = (
-  email: string,
-  senha: string
-): { success: boolean; user?: UserAccountItem; error?: string } => {
-  const users = getStoredUsers();
-  const cleanEmail = email.trim().toLowerCase();
-  const cleanSenha = senha.trim();
-  const found = users.find(u => u.email.trim().toLowerCase() === cleanEmail);
-
-  if (!found) {
-    return { 
-      success: false, 
-      error: 'Utilizador não encontrado no sistema. Verifique o seu e-mail institucional.' 
-    };
-  }
-
-  // Validação estrita de palavra-passe: exige correspondência exata com a senha configurada no utilizador
-  const expectedPassword = (found.senha || 'admin').trim();
-  if (cleanSenha !== expectedPassword) {
-    return { 
-      success: false, 
-      error: 'Palavra-passe de acesso incorreta. Tente novamente.' 
-    };
-  }
-
-  if (found.status === 'Bloqueada') {
-    return { 
-      success: false, 
-      error: 'Esta conta está temporariamente bloqueada. Contacte o Administrador Geral.' 
-    };
-  }
-
-  if (found.status === 'Pendente') {
-    return { 
-      success: false, 
-      error: 'Esta conta foi registada mas ainda está pendente de aprovação pelo Administrador Geral.' 
-    };
-  }
-
-  if (found.status === 'Desativada') {
-    return { 
-      success: false, 
-      error: 'Esta conta está desativada no sistema. Contacte o Administrador Geral.' 
-    };
-  }
-
-  const now = new Date();
-  const dateStr = now.toLocaleDateString('pt-PT', { day: '2-digit', month: '2-digit', year: 'numeric' });
-  const timeStr = now.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
-  updateStoredUser(found.id, { ultimoAcesso: `Hoje às ${timeStr} (${dateStr})` });
-
-  return { success: true, user: found };
-};
+// Autenticação offline removida: o login é exclusivamente validado por POST /api/v1/auth/login.php
 
 /* ============================================================================
  * 1. DIREÇÃO MUNICIPAL DA FISCALIZAÇÃO E SEGURANÇA COMUNITÁRIA
@@ -5418,7 +4680,7 @@ export interface DirecaoFiscalizacaoData {
   avisos: AvisoFiscalizacaoItem[];
 }
 
-const LOCALSTORAGE_KEY_FISCALIZACAO = 'cacuaco_direcao_fiscalizacao_v1';
+const MEM_KEY_FISCALIZACAO = 'cacuaco_direcao_fiscalizacao_v1';
 
 export const INITIAL_FISCALIZACAO_DATA: DirecaoFiscalizacaoData = {
   titulo: 'Direção Municipal da Fiscalização e Segurança Comunitária',
@@ -5435,58 +4697,13 @@ export const INITIAL_FISCALIZACAO_DATA: DirecaoFiscalizacaoData = {
   telefoneDenuncias: '+244 923 100 202',
   email: 'fiscalizacao@cacuaco.gov.ao',
   responsavel: 'Comandante Municipal da Fiscalização',
-  acoes: [
-    {
-      id: 'acao-1',
-      titulo: 'Operação de Ordenamento e Desobstrução de Passeios',
-      distrito: 'Kicolo',
-      data: '15 de Fevereiro de 2026',
-      resumo: 'Ação preventiva para desobstrução das vias principais e encaminhamento dos vendedores para as bancadas livres dos mercados municipais.',
-      tipo: 'Comércio',
-      estado: 'Concluída'
-    },
-    {
-      id: 'acao-2',
-      titulo: 'Vistoria Preventiva a Loteamentos e Obras Civis',
-      distrito: 'Mulenvos',
-      data: '18 de Fevereiro de 2026',
-      resumo: 'Fiscalização técnica para verificação de licenças de construção e garantia da preservação das linhas de drenagem e taludes.',
-      tipo: 'Obras e Urbanismo',
-      estado: 'Em Curso'
-    },
-    {
-      id: 'acao-3',
-      titulo: 'Brigada Noturna de Fiscalização Sonora e Higiene',
-      distrito: 'Cacuaco Sede',
-      data: '22 de Fevereiro de 2026',
-      resumo: 'Monitorização dos níveis de ruído em estabelecimentos de lazer e cumprimento dos horários de encerramento autorizados.',
-      tipo: 'Segurança Comunitária',
-      estado: 'Programada'
-    }
-  ],
-  avisos: [
-    {
-      id: 'aviso-1',
-      titulo: 'Prazo para Regularização e Pagamento da Taxa de Ocupação de Solo',
-      categoria: 'Edital',
-      data: '10 de Fevereiro de 2026',
-      conteudo: 'Avisam-se todos os comerciantes e concessionários que termina no fim deste mês o período para renovação dos termos de ocupação.',
-      urgente: true
-    },
-    {
-      id: 'aviso-2',
-      titulo: 'Interdição Estrita de Obras nas Margens e Linhas de Água',
-      categoria: 'Alerta',
-      data: '05 de Fevereiro de 2026',
-      conteudo: 'É terminantemente proibida qualquer escavação ou edificação em valas naturais de drenagem e zonas de servidão pública.',
-      urgente: false
-    }
-  ]
+  acoes: [],
+  avisos: []
 };
 
 export const getStoredFiscalizacao = (): DirecaoFiscalizacaoData => {
   try {
-    const data = localStorage.getItem(LOCALSTORAGE_KEY_FISCALIZACAO);
+    const data = (_memStore.has(MEM_KEY_FISCALIZACAO) ? JSON.stringify(_memStore.get(MEM_KEY_FISCALIZACAO)) : null);
     if (data) return JSON.parse(data);
   } catch (err) {
     console.error('Erro ao carregar dados da Fiscalização:', err);
@@ -5496,7 +4713,7 @@ export const getStoredFiscalizacao = (): DirecaoFiscalizacaoData => {
 
 export const saveStoredFiscalizacao = (data: DirecaoFiscalizacaoData): void => {
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_FISCALIZACAO, JSON.stringify(data));
+    memSetJson(MEM_KEY_FISCALIZACAO, data);
   } catch (err) {
     console.error('Erro ao guardar dados da Fiscalização:', err);
   }
@@ -5546,7 +4763,7 @@ export interface DirecaoAgriculturaData {
   avisos: AvisoAgriculturaItem[];
 }
 
-const LOCALSTORAGE_KEY_AGRICULTURA = 'cacuaco_direcao_agricultura_v1';
+const MEM_KEY_AGRICULTURA = 'cacuaco_direcao_agricultura_v1';
 
 export const INITIAL_AGRICULTURA_DATA: DirecaoAgriculturaData = {
   titulo: 'Direção Municipal da Agricultura, Pecuária e Pescas',
@@ -5562,86 +4779,16 @@ export const INITIAL_AGRICULTURA_DATA: DirecaoAgriculturaData = {
   telefone: '+244 923 100 205',
   email: 'agricultura@cacuaco.gov.ao',
   responsavel: 'Engenheiro Agrónomo / Diretor Municipal',
-  programas: [
-    {
-      id: 'prog-agri-1',
-      titulo: 'Programa Municipal de Fomento Hortícola e Frutícola',
-      setor: 'Agricultura',
-      publicoAlvo: 'Pequenos produtores e cooperativas agrícolas familiares',
-      descricao: 'Assistência técnica contínua, análise básica de solos e apoio na mecanização ligeira das terras de cultivo.',
-      estado: 'Ativo'
-    },
-    {
-      id: 'prog-agri-2',
-      titulo: 'Campanha Anual de Sanidade Animal e Vacinação',
-      setor: 'Pecuária',
-      publicoAlvo: 'Criadores de gado bovino, suíno e caprino',
-      descricao: 'Vacinação gratuita contra o carbúnculo e desparasitação periódica dos rebanhos comunitários.',
-      estado: 'Ativo'
-    },
-    {
-      id: 'prog-agri-3',
-      titulo: 'Iniciativa "Pesca Segura e Sustentável"',
-      setor: 'Pescas',
-      publicoAlvo: 'Associações e pescadores artesanais da costa',
-      descricao: 'Formação em segurança náutica, preservação de espécies e boas práticas na conservação do pescado fresco.',
-      estado: 'Em Inscrição'
-    }
-  ],
-  apoios: [
-    {
-      id: 'apoio-1',
-      titulo: 'Distribuição de Kits de Sementes Selecionadas e Fertilizantes',
-      tipo: 'Insumos Agrícolas',
-      requisitos: 'Estar cadastrado no Polo de Apoio ou ser membro de cooperativa local reconhecida.',
-      prazo: 'Campanha Agrícola 2026 (Até fim de Março)',
-      comoAceder: 'Comparecer com BI e comprovativo de atividade no Gabinete de Extensão Rural de Cacuaco.'
-    },
-    {
-      id: 'apoio-2',
-      titulo: 'Linha Municipal de Aconselhamento e Microcrédito Produtivo',
-      tipo: 'Crédito e Financiamento',
-      requisitos: 'Plano simples de exploração produtiva e validação pela Direção Municipal.',
-      prazo: 'Candidaturas em regime contínuo',
-      comoAceder: 'Agendamento presencial no balcão da Direção de Agricultura.'
-    },
-    {
-      id: 'apoio-3',
-      titulo: 'Fornecimento de Coleletes Salva-Vidas e Redes Homologadas',
-      tipo: 'Equipamentos',
-      requisitos: 'Embarcação de pesca artesanal vistoriada pelas autoridades marítimas.',
-      prazo: 'Lote 1 em distribuição',
-      comoAceder: 'Inscrição através da Brigada de Pesca na praia de Cacuaco.'
-    }
-  ],
-  avisos: [
-    {
-      id: 'aviso-agri-1',
-      titulo: 'Calendário de Irrigação e Recomendações para a Estação das Chuvas',
-      data: '12 de Fevereiro de 2026',
-      resumo: 'Orientações técnicas para prevenção de pragas nas culturas de tomate e couve durante o período chuvoso.',
-      destaque: true
-    },
-    {
-      id: 'aviso-agri-2',
-      titulo: 'Abertura das Inscrições para a Feira Agro-Pescatória de Cacuaco',
-      data: '08 de Fevereiro de 2026',
-      resumo: 'Produtores e peixeiras interessados em expor os seus produtos podem reservar as suas bancadas sem custos.',
-      destaque: false
-    }
-  ]
+  programas: [],
+  apoios: [],
+  avisos: []
 };
 
 export const getStoredAgricultura = (): DirecaoAgriculturaData => {
   try {
-    const data = localStorage.getItem(LOCALSTORAGE_KEY_AGRICULTURA);
+    const data = (_memStore.has(MEM_KEY_AGRICULTURA) ? JSON.stringify(_memStore.get(MEM_KEY_AGRICULTURA)) : null);
     if (data) {
-      const parsed: DirecaoAgriculturaData = JSON.parse(data);
-      if (JSON.stringify(parsed).includes('Funda') || JSON.stringify(parsed).includes('Sequele')) {
-        localStorage.setItem(LOCALSTORAGE_KEY_AGRICULTURA, JSON.stringify(INITIAL_AGRICULTURA_DATA));
-        return INITIAL_AGRICULTURA_DATA;
-      }
-      return parsed;
+      return JSON.parse(data) as DirecaoAgriculturaData;
     }
   } catch (err) {
     console.error('Erro ao carregar dados da Agricultura:', err);
@@ -5651,7 +4798,7 @@ export const getStoredAgricultura = (): DirecaoAgriculturaData => {
 
 export const saveStoredAgricultura = (data: DirecaoAgriculturaData): void => {
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_AGRICULTURA, JSON.stringify(data));
+    memSetJson(MEM_KEY_AGRICULTURA, data);
   } catch (err) {
     console.error('Erro ao guardar dados da Agricultura:', err);
   }
@@ -5701,7 +4848,7 @@ export interface DirecaoAcaoSocialData {
   avisos: AvisoSocialItem[];
 }
 
-const LOCALSTORAGE_KEY_ACAO_SOCIAL = 'cacuaco_direcao_acao_social_v1';
+const MEM_KEY_ACAO_SOCIAL = 'cacuaco_direcao_acao_social_v1';
 
 export const INITIAL_ACAO_SOCIAL_DATA: DirecaoAcaoSocialData = {
   titulo: 'Direção Municipal da Ação Social, Cultura, Turismo, Juventude e Desportos',
@@ -5717,78 +4864,16 @@ export const INITIAL_ACAO_SOCIAL_DATA: DirecaoAcaoSocialData = {
   telefone: '+244 923 100 208',
   email: 'social@cacuaco.gov.ao',
   responsavel: 'Diretora Municipal da Ação Social',
-  programas: [
-    {
-      id: 'prog-soc-1',
-      titulo: 'Programa de Apoio Comunitário e Terceira Idade',
-      area: 'Ação Social',
-      publicoAlvo: 'Idosos e famílias em situação de vulnerabilidade social',
-      descricao: 'Visitas domiciliárias de acompanhamento, apoio alimentar de emergência e encaminhamento para serviços de saúde.',
-      estado: 'Ativo'
-    },
-    {
-      id: 'prog-soc-2',
-      titulo: 'Juventude em Ação: Oficinas de Capacitação Rápida',
-      area: 'Juventude',
-      publicoAlvo: 'Jovens dos 16 aos 29 anos de Cacuaco',
-      descricao: 'Cursos práticos de curta duração em eletricidade básica, informática, corte e costura e empreendedorismo comunitário.',
-      estado: 'Em Andamento'
-    },
-    {
-      id: 'prog-soc-3',
-      titulo: 'Escola Municipal de Iniciação Desportiva',
-      area: 'Desporto',
-      publicoAlvo: 'Crianças e jovens em idade escolar',
-      descricao: 'Treinos semanais de futebol, basquetebol e atletismo nos campos polidesportivos dos distritos.',
-      estado: 'Ativo'
-    }
-  ],
-  atividades: [
-    {
-      id: 'ativ-soc-1',
-      titulo: 'Torneio Inter-Bairros de Futsal "Cacuaco Solidário"',
-      area: 'Desporto',
-      data: '28 de Fevereiro de 2026',
-      local: 'Campo Polidesportivo dos Mulenvos',
-      descricao: 'Competição amigável entre equipas de jovens dos 3 distritos com foco na cidadania e convívio desportivo.'
-    },
-    {
-      id: 'ativ-soc-2',
-      titulo: 'Feira de Artesanato e Gastronomia Tradicional',
-      area: 'Cultura',
-      data: '07 de Março de 2026',
-      local: 'Largo da Administração Municipal, Vila Sede',
-      descricao: 'Exposição de peças esculpidas, tapeçaria local e pratos típicos confecionados por artesãos e cozinheiras do município.'
-    }
-  ],
-  avisos: [
-    {
-      id: 'aviso-soc-1',
-      titulo: 'Abertura das Inscrições para o Próximo Ciclo de Cursos Profissionalizantes',
-      tipo: 'Inscrições',
-      data: '14 de Fevereiro de 2026',
-      resumo: 'Estão abertas as vagas para os cursos de pastelaria e manutenção informática no Complexo do Ndala Muleba.'
-    },
-    {
-      id: 'aviso-soc-2',
-      titulo: 'Atendimento Social Descentralizado nas Comunidades',
-      tipo: 'Apoio Social',
-      data: '10 de Fevereiro de 2026',
-      resumo: 'A equipa móvel de ação social estará presente na comunidade dos Mulenvos para atualização de dados sociais dos munícipes.'
-    }
-  ]
+  programas: [],
+  atividades: [],
+  avisos: []
 };
 
 export const getStoredAcaoSocial = (): DirecaoAcaoSocialData => {
   try {
-    const data = localStorage.getItem(LOCALSTORAGE_KEY_ACAO_SOCIAL);
+    const data = (_memStore.has(MEM_KEY_ACAO_SOCIAL) ? JSON.stringify(_memStore.get(MEM_KEY_ACAO_SOCIAL)) : null);
     if (data) {
-      const parsed: DirecaoAcaoSocialData = JSON.parse(data);
-      if (JSON.stringify(parsed).includes('Funda') || JSON.stringify(parsed).includes('Sequele')) {
-        localStorage.setItem(LOCALSTORAGE_KEY_ACAO_SOCIAL, JSON.stringify(INITIAL_ACAO_SOCIAL_DATA));
-        return INITIAL_ACAO_SOCIAL_DATA;
-      }
-      return parsed;
+      return JSON.parse(data) as DirecaoAcaoSocialData;
     }
   } catch (err) {
     console.error('Erro ao carregar dados da Ação Social:', err);
@@ -5798,7 +4883,7 @@ export const getStoredAcaoSocial = (): DirecaoAcaoSocialData => {
 
 export const saveStoredAcaoSocial = (data: DirecaoAcaoSocialData): void => {
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_ACAO_SOCIAL, JSON.stringify(data));
+    memSetJson(MEM_KEY_ACAO_SOCIAL, data);
   } catch (err) {
     console.error('Erro ao guardar dados da Ação Social:', err);
   }
@@ -5836,8 +4921,8 @@ export interface ContentApprovalSMS {
   status: 'pendente' | 'aprovado' | 'devolvido';
 }
 
-const LOCALSTORAGE_KEY_EDITORIAL_SETTINGS = 'cacuaco_editorial_settings';
-const LOCALSTORAGE_KEY_CONTENT_SMS = 'cacuaco_content_approval_sms';
+const MEM_KEY_EDITORIAL_SETTINGS = 'cacuaco_editorial_settings';
+const MEM_KEY_CONTENT_SMS = 'cacuaco_content_approval_sms';
 
 export const INITIAL_EDITORIAL_SETTINGS: EditorialSettings = {
   aprovacaoObrigatoria: true,
@@ -5865,7 +4950,7 @@ export const INITIAL_EDITORIAL_SETTINGS: EditorialSettings = {
 
 export const getEditorialSettings = (): EditorialSettings => {
   try {
-    const data = localStorage.getItem(LOCALSTORAGE_KEY_EDITORIAL_SETTINGS);
+    const data = (_memStore.has(MEM_KEY_EDITORIAL_SETTINGS) ? JSON.stringify(_memStore.get(MEM_KEY_EDITORIAL_SETTINGS)) : null);
     if (data) {
       return { ...INITIAL_EDITORIAL_SETTINGS, ...JSON.parse(data) };
     }
@@ -5875,18 +4960,20 @@ export const getEditorialSettings = (): EditorialSettings => {
   return INITIAL_EDITORIAL_SETTINGS;
 };
 
-export const saveEditorialSettings = (settings: EditorialSettings): void => {
+export const saveEditorialSettings = (settings: EditorialSettings): Promise<PortalPersistResult> => {
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_EDITORIAL_SETTINGS, JSON.stringify(settings));
+    memSetJson(MEM_KEY_EDITORIAL_SETTINGS, settings);
     window.dispatchEvent(new Event('municipal_editorial_settings_changed'));
-  } catch (err) {
+    return persistirConfiguracaoPortalPhp('editorial', settings);
+  } catch (err: any) {
     console.error('Erro ao guardar configurações editoriais:', err);
+    return Promise.resolve({ sucesso: false, message: err?.message || 'Erro ao guardar política editorial.' });
   }
 };
 
 export const getStoredContentSMS = (): ContentApprovalSMS[] => {
   try {
-    const data = localStorage.getItem(LOCALSTORAGE_KEY_CONTENT_SMS);
+    const data = (_memStore.has(MEM_KEY_CONTENT_SMS) ? JSON.stringify(_memStore.get(MEM_KEY_CONTENT_SMS)) : null);
     if (data) {
       const list: ContentApprovalSMS[] = JSON.parse(data);
       return list.filter(s => s.id !== 'sms-demo-1');
@@ -5899,7 +4986,7 @@ export const getStoredContentSMS = (): ContentApprovalSMS[] => {
 
 export const saveStoredContentSMS = (list: ContentApprovalSMS[]): void => {
   try {
-    localStorage.setItem(LOCALSTORAGE_KEY_CONTENT_SMS, JSON.stringify(list));
+    memSetJson(MEM_KEY_CONTENT_SMS, list);
     window.dispatchEvent(new Event('municipal_content_sms_changed'));
   } catch (err) {
     console.error('Erro ao guardar SMS de aprovação:', err);
@@ -5926,14 +5013,14 @@ export const sendContentApprovalSMS = (sms: Omit<ContentApprovalSMS, 'id' | 'dat
  * ============================================================================
  */
 
-export const LOCALSTORAGE_KEY_COMUNICADOS = 'cacuaco_comunicados_instituicao_direcao_v6';
+export const MEM_KEY_COMUNICADOS = 'cacuaco_comunicados_instituicao_direcao_v6';
 
 // PDF simulado básico em Base64 para download funcional imediato de relatórios iniciais
-const SAMPLE_PDF_DATA_URL = 'data:application/pdf;base64,JVBERi0xLjQKJcTl8uXrp/Og0MTGCjQgMCBvYmoKPDwKL0NyZWF0b3IgKFBvcnRhbCBNdW5pY2lwYWwgZGUgQ2FjdWFjbyAtIEFkbWluaXN0cmHDp8OjbyBNdW5pY2lwYWwpCi9Qcm9kdWNlciAoR292ZXJubyBkZSBBbmdvbGEpCi9UaXRsZSAoUmVsYXTDs3JpbyBPZmljaWFsIEluc3RpdHVjaW9uYWwpCj4+CmVuZG9iagoxIDAgb2JqCjw8Ci9UeXBlIC9DYXRhbG9nCi9QYWdlcyAyIDAgUgo+PgplbmRvYmoKMiAwIG9iago8PAovVHlwZSAvUGFnZXMKL0tpZHMgWzMgMCBSXQovQ291bnQgMQo+PgplbmRvYmoKMyAwIG9iago8PAovVHlwZSAvUGFnZQovUGFyZW50IDIgMCBSCi9NZWRpYUJveCBbMCAwIDU5NSA4NDJdCi9Db250ZW50cyA1IDAgUgovUmVzb3VyY2VzIDw8Ci9Gb250IDw8Ci9GMSA2IDAgUgo+Pgo+Pgo+PgplbmRvYmoKNiAwIG9iago8PAovVHlwZSAvRm9udAovU3VidHlwZSAvVHlwZTEKL0Jhc2VGb250IC9IZWx2ZXRpY2EKL0VuY29kaW5nIC9XaW5BbnNpRW5jb2RpbmcKPj4KZW5kb2JqCjUgMCBvYmoKPDwKL0xlbmd0aCAxNzUKPj4Kc3RyZWFtCkJUCi9GMSAxNCBUZgoxIDAgMCAxIDUwIDc3MCBUbQooUkVQw5pCTElDQSBERSBBTkdPTEEgLSBHT1ZFUk5PIExPQ0FMKSBUagowIC0yNSBUZAovRjEgMTIgVGYKKEFETUlOSVNUSkHDh8ODTyBNVU5JQ0lQQUwgREUgQ0FDVUFDTykgVGoKMCAtMzAgVGMKKFJlbGF0w7NyaW8gT2ZpY2lhbCBJbnN0aXR1Y2lvbmFsIGRlIEV4cGVkaWVudGUpIFRqCkVUCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDcKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMTM1IDAwMDAwIG4gCjAwMDAwMDAxODQgMDAwMDAgbiAKMDAwMDAwMDIzNSAwMDAwMCBuIAowMDAwMDAwMDE1IDAwMDAwIG4gCjAwMDAwMDA0MjkgMDAwMDAgbiAKMDAwMDAwMDMzNiAwMDAwMCBuIAp0cmFpbGVyCjw8Ci9TaXplIDcKL1Jvb3QgMSAwIFIKPj4Kc3RhcnR4cmVmCjY1NAolJUVPRg==';
+const SAMPLE_PDF_DATA_URL = '';
 
 export const getInitialComunicadosList = (): ComunicadoInstitucional[] => [];
 
-export const sincronizarComunicadosComFirestore = async (): Promise<ComunicadoInstitucional[]> => {
+export const sincronizarComunicadosComMySQL = async (): Promise<ComunicadoInstitucional[]> => {
   try {
     const list = await apiListarComunicados();
     if (Array.isArray(list) && list.length > 0) {
@@ -5943,8 +5030,8 @@ export const sincronizarComunicadosComFirestore = async (): Promise<ComunicadoIn
         const local = map.get(item.id || '');
         return {
           id: item.id || `com-${Date.now()}`,
-          numeroOficio: item.numeroOficio || item.protocolo || local?.numeroOficio || 'OF-2026/001',
-          protocolo: item.protocolo || item.numeroOficio || local?.protocolo || 'OF-2026/001',
+          numeroOficio: item.numeroOficio || item.protocolo || local?.numeroOficio || '—',
+          protocolo: item.protocolo || item.numeroOficio || local?.protocolo || '—',
           dataEnvio: item.dataEnvio || local?.dataEnvio || new Date().toISOString().split('T')[0],
           horaEnvio: item.horaEnvio || local?.horaEnvio || '10:00',
           fluxo: (item.fluxo || local?.fluxo || 'direcao_para_admin') as any,
@@ -5998,12 +5085,12 @@ export const sincronizarComunicadosComFirestore = async (): Promise<ComunicadoIn
       saveStoredComunicadosInstitucionais(formatted);
       return formatted;
     } else {
-      safeLocalStorageSet(LOCALSTORAGE_KEY_COMUNICADOS, []);
+      memSetJson(MEM_KEY_COMUNICADOS, []);
       window.dispatchEvent(new Event('cacuaco_comunicados_changed'));
       return [];
     }
   } catch (err) {
-    console.warn('Incapaz de sincronizar comunicados com Firestore:', err);
+    console.warn('Incapaz de sincronizar comunicados com MySQL:', err);
   }
   return getStoredComunicadosInstitucionais();
 };
@@ -6013,7 +5100,7 @@ export const getStoredComunicadosInstitucionais = (
   instituicaoNome?: string
 ): ComunicadoInstitucional[] => {
   try {
-    const raw = localStorage.getItem(LOCALSTORAGE_KEY_COMUNICADOS);
+    const raw = (_memStore.has(MEM_KEY_COMUNICADOS) ? JSON.stringify(_memStore.get(MEM_KEY_COMUNICADOS)) : null);
     let list: ComunicadoInstitucional[] = raw ? JSON.parse(raw) : [];
 
     if (direcaoId && direcaoId !== 'todos') {
@@ -6048,21 +5135,10 @@ export const saveStoredComunicadosInstitucionais = (list: ComunicadoInstituciona
       dataUpload: string,
       origem: string
     ) => {
-      import('../utils/attachmentStorage').then(({ salvarAnexoNoStorage }) => {
-        salvarAnexoNoStorage({
-          id,
-          nome,
-          tamanho: tamanho || '1.00 MB',
-          tamanhoBytes: dataUrl.length,
-          tipoMime: tipoMime || 'application/pdf',
-          dataUrl,
-          dataUpload,
-          origem
-        }).catch(() => {});
-      }).catch(() => {});
+      // Anexos persistidos diretamente no servidor PHP (/api/v1/documentos/upload.php)
     };
 
-    // Prevenir estouro de quota do LocalStorage (5MB) mantendo IDs para recuperação de ficha e anexos
+    // Prevenir estouro de quota do cache em memória (5MB) mantendo IDs para recuperação de ficha e anexos
     const safeList = list.map(c => {
       const cleanId = (c.id || c.numeroOficio || 'COM').replace(/[^a-zA-Z0-9_-]/g, '_');
       const uploadDate = c.dataEnvio || new Date().toLocaleDateString('pt-PT');
@@ -6113,7 +5189,7 @@ export const saveStoredComunicadosInstitucionais = (list: ComunicadoInstituciona
       return next;
     });
 
-    safeLocalStorageSet(LOCALSTORAGE_KEY_COMUNICADOS, safeList);
+    memSetJson(MEM_KEY_COMUNICADOS, safeList);
     window.dispatchEvent(new Event('cacuaco_comunicados_changed'));
   } catch (err) {
     console.error('Erro ao guardar comunicados:', err);
@@ -6176,38 +5252,16 @@ export const addComunicadoInstitucional = (
 
   // Salvar cópia do anexo no attachmentStorage (IndexedDB + Memória)
   if (dados.documentoPdf && dados.documentoPdf.dataUrl && dados.documentoPdf.dataUrl.length > 500) {
-    import('../utils/attachmentStorage').then(({ salvarAnexoNoStorage }) => {
-      salvarAnexoNoStorage({
-        id: docId,
-        nome: dados.documentoPdf!.nome,
-        tamanho: dados.documentoPdf!.tamanho || '1.20 MB',
-        tamanhoBytes: dados.documentoPdf!.dataUrl.length,
-        tipoMime: 'application/pdf',
-        dataUrl: dados.documentoPdf!.dataUrl,
-        dataUpload: `${dataEnvio} ${horaEnvio}`,
-        origem: 'comunicado'
-      }).catch(() => {});
-    }).catch(() => {});
+    // Anexos persistidos diretamente no servidor PHP (/api/v1/documentos/upload.php)
   }
   if (dados.documentoAnexo && dados.documentoAnexo.dataUrl && dados.documentoAnexo.dataUrl.length > 500) {
-    import('../utils/attachmentStorage').then(({ salvarAnexoNoStorage }) => {
-      salvarAnexoNoStorage({
-        id: anexoId,
-        nome: dados.documentoAnexo!.nome,
-        tamanho: dados.documentoAnexo!.tamanho || '1.00 MB',
-        tamanhoBytes: dados.documentoAnexo!.dataUrl.length,
-        tipoMime: 'application/pdf',
-        dataUrl: dados.documentoAnexo!.dataUrl,
-        dataUpload: `${dataEnvio} ${horaEnvio}`,
-        origem: 'comunicado_anexo'
-      }).catch(() => {});
-    }).catch(() => {});
+    // Anexos persistidos diretamente no servidor PHP (/api/v1/documentos/upload.php)
   }
 
   const updated = [novo, ...list];
   saveStoredComunicadosInstitucionais(updated);
 
-  // Firestore seguro (não estourar limite de 1MB com base64 gigante)
+  // MySQL seguro (não estourar limite de 1MB com base64 gigante)
   const fsSafeNovo = {
     ...novo,
     documentoPdf: novo.documentoPdf ? {
@@ -6225,7 +5279,7 @@ export const addComunicadoInstitucional = (
       urlPreview: (a.urlPreview && a.urlPreview.length > 200000) ? '' : a.urlPreview
     })) : undefined
   };
-  apiSalvarComunicado(fsSafeNovo).catch(e => console.warn('Erro ao guardar comunicado no Firestore:', e));
+  apiSalvarComunicado(fsSafeNovo).catch(e => console.warn('Erro ao guardar comunicado no MySQL:', e));
   return novo;
 };
 
@@ -6265,12 +5319,12 @@ export const despacharComunicadoInstitucional = (
 
   saveStoredComunicadosInstitucionais(updated);
   if (despachadoItem) {
-    apiSalvarComunicado(despachadoItem).catch(e => console.warn('Erro ao despachar comunicado no Firestore:', e));
+    apiSalvarComunicado(despachadoItem).catch(e => console.warn('Erro ao despachar comunicado no MySQL:', e));
   }
 };
 
 export const deleteComunicadoInstitucional = (id: string): void => {
-  apiEliminarComunicado(id).catch(e => console.warn('Erro ao eliminar comunicado no Firestore:', e));
+  apiEliminarComunicado(id).catch(e => console.warn('Erro ao eliminar comunicado no MySQL:', e));
   const list = getStoredComunicadosInstitucionais();
   const updated = list.filter(item => item.id !== id);
   saveStoredComunicadosInstitucionais(updated);
@@ -6292,7 +5346,7 @@ export const deleteAllComunicados = async (): Promise<void> => {
 };
 
 export const deleteCitizenProtocol = (id: string): void => {
-  apiEliminarProtocolo(id).catch(e => console.warn('Erro ao eliminar protocolo no Firestore:', e));
+  apiEliminarProtocolo(id).catch(e => console.warn('Erro ao eliminar protocolo no MySQL:', e));
   const list = getStoredProtocols();
   const updated = list.filter(item => item.id !== id && item.protocolo !== id);
   saveStoredProtocols(updated);
@@ -6318,7 +5372,7 @@ export const markAllSmsAsRead = (): void => {
   try {
     const list = getStoredComunicadosInstitucionais();
     let changed = false;
-    const phpMode = isPhpModuleEnabled('comunicados');
+    const phpMode = true;
     const updated = list.map(item => {
       if (!item.lido) {
         changed = true;
@@ -6347,11 +5401,11 @@ export const markAllSmsAsRead = (): void => {
 // CADASTRAMENTO COMERCIAL MULTI-DISPOSITIVO (COMÉRCIO, CANTINAS, MERCADOS, ARMAZÉNS)
 // ============================================================================
 
-const LOCALSTORAGE_KEY_CADASTRAMENTOS = 'cacuaco_cadastramentos_comerciais_prod_v1';
+const MEM_KEY_CADASTRAMENTOS = 'cacuaco_cadastramentos_comerciais_prod_v1';
 
 export const getStoredCadastramentosComerciais = (): any[] => {
   try {
-    const raw = localStorage.getItem(LOCALSTORAGE_KEY_CADASTRAMENTOS);
+    const raw = (_memStore.has(MEM_KEY_CADASTRAMENTOS) ? JSON.stringify(_memStore.get(MEM_KEY_CADASTRAMENTOS)) : null);
     if (raw) return JSON.parse(raw);
   } catch {}
   return [];
@@ -6362,17 +5416,17 @@ export const saveCadastramentoComercial = (cad: any): void => {
   const id = cad.id || `comercial-${Date.now()}`;
   const newItem = { ...cad, id };
   const updated = [newItem, ...current.filter((c: any) => c.id !== id)];
-  localStorage.setItem(LOCALSTORAGE_KEY_CADASTRAMENTOS, JSON.stringify(updated));
+  memSetJson(MEM_KEY_CADASTRAMENTOS, updated);
   window.dispatchEvent(new Event('municipal_cadastramentos_changed'));
 
-  apiSalvarCadastramento(newItem).catch(e => console.warn('Erro ao salvar cadastramento comercial no Firestore:', e));
+  apiSalvarCadastramento(newItem).catch(e => console.warn('Erro ao salvar cadastramento comercial no MySQL:', e));
 };
 
-export const sincronizarCadastramentosComFirestore = async (): Promise<any[]> => {
+export const sincronizarCadastramentosComMySQL = async (): Promise<any[]> => {
   try {
     const list = await apiListarCadastramentos();
     if (Array.isArray(list) && list.length > 0) {
-      localStorage.setItem(LOCALSTORAGE_KEY_CADASTRAMENTOS, JSON.stringify(list));
+      memSetJson(MEM_KEY_CADASTRAMENTOS, list);
       window.dispatchEvent(new Event('municipal_cadastramentos_changed'));
       return list;
     }
@@ -6389,290 +5443,5 @@ export const sincronizarCadastramentosComFirestore = async (): Promise<any[]> =>
 let realtimeInitialized = false;
 
 export const inicializarSincronizacaoEmTempoReal = () => {
-  if (typeof window === 'undefined' || realtimeInitialized) return;
-  realtimeInitialized = true;
-
-  try {
-    // 1. Protocolos dos Munícipes (Em tempo real)
-    fsSubscreverProtocolos((remoteProts) => {
-      if (Array.isArray(remoteProts)) {
-        const currentLocal = getStoredProtocols();
-        const localMap = new Map(currentLocal.map(lp => [getProtocolDeduplicationKey(lp), lp]));
-
-        const novosFormatados: CitizenProtocol[] = remoteProts.map((item: any) => {
-          const protNum = item.protocolo || item.numero_protocolo || item.id;
-          const localExistente = localMap.get(getProtocolDeduplicationKey({ id: item.id, protocolo: protNum }));
-          return {
-            id: String(item.id || protNum || 'prot-' + Date.now()),
-            protocolo: item.protocolo || item.numero_protocolo || localExistente?.protocolo || `PROT-${item.id}`,
-            cidadaoNome: item.cidadaoNome || item.cidadao_nome || localExistente?.cidadaoNome || 'Munícipe',
-            cidadaoEmail: item.cidadaoEmail || item.cidadao_email || localExistente?.cidadaoEmail || '',
-            cidadaoTelefone: item.cidadaoTelefone || item.cidadao_telefone || localExistente?.cidadaoTelefone || '',
-            bi: item.bi || localExistente?.bi || '',
-            distrito: item.distrito || localExistente?.distrito || 'Sede',
-            bairro: item.bairro || localExistente?.bairro || 'Vila Sede',
-            tipoPedido: (item.tipoPedido || item.tipo_pedido || localExistente?.tipoPedido || 'Pedido de Informação') as any,
-            categoria: item.categoria || localExistente?.categoria || 'Geral',
-            prioridade: (item.prioridade || localExistente?.prioridade || 'Média') as any,
-            assunto: item.assunto || localExistente?.assunto || 'Solicitação',
-            mensagem: item.mensagem || item.descricao || localExistente?.mensagem || '',
-            anexos: (Array.isArray(item.anexos) && item.anexos.length > 0) ? item.anexos : (localExistente?.anexos || []),
-            documentoAnexo: item.documentoAnexo || localExistente?.documentoAnexo,
-            fichaOficialPdf: item.fichaOficialPdf || localExistente?.fichaOficialPdf,
-            documentoPdf: item.documentoPdf || localExistente?.documentoPdf,
-            fotoUrl: item.fotoUrl || localExistente?.fotoUrl,
-            dadosConvocatoria: item.dadosConvocatoria || localExistente?.dadosConvocatoria,
-            canalOrigem: item.canalOrigem || localExistente?.canalOrigem,
-            conselhoAlvo: item.conselhoAlvo || localExistente?.conselhoAlvo,
-            nomeConselhoAlvo: item.nomeConselhoAlvo || localExistente?.nomeConselhoAlvo,
-            organizacaoRepresentada: item.organizacaoRepresentada || localExistente?.organizacaoRepresentada,
-            direcaoDestinoId: item.direcaoDestinoId || localExistente?.direcaoDestinoId,
-            visivelAtendenteGeral: item.visivelAtendenteGeral ?? localExistente?.visivelAtendenteGeral ?? true,
-            analisadoPor: item.analisadoPor || localExistente?.analisadoPor || '',
-            analisadoEm: item.analisadoEm || localExistente?.analisadoEm || '',
-            encaminhadoPorAtendente: item.encaminhadoPorAtendente ?? localExistente?.encaminhadoPorAtendente,
-            consentimentoDados: localExistente?.consentimentoDados ?? true,
-            dataSubmissao: item.dataSubmissao || item.criado_em || localExistente?.dataSubmissao || new Date().toLocaleString('pt-PT'),
-            setorResponsavel: item.setorResponsavel || localExistente?.setorResponsavel || 'Atendimento Geral ao Munícipe',
-            status: (item.status || item.estado || localExistente?.status || 'Recebido') as any,
-            respostaOficial: item.respostaOficial || item.resposta_admin || localExistente?.respostaOficial || '',
-            respondidoPor: item.respondidoPor || localExistente?.respondidoPor || '',
-            dataResposta: item.dataResposta || item.data_resposta || localExistente?.dataResposta || '',
-            dadosCriacaoEntidade: item.dadosCriacaoEntidade || localExistente?.dadosCriacaoEntidade,
-            historicoTramitacao: (Array.isArray(item.historicoTramitacao) && item.historicoTramitacao.length > 0)
-              ? item.historicoTramitacao
-              : (localExistente?.historicoTramitacao || [])
-          };
-        });
-
-        if (remoteProts.length === 0) {
-          safeLocalStorageSet(LOCALSTORAGE_KEY_PROTOCOLS, []);
-          window.dispatchEvent(new Event('municipal_protocols_changed'));
-        } else {
-          saveStoredProtocols(deduplicateProtocols(novosFormatados));
-        }
-      }
-    });
-
-    // 2. Comunicados & SMS entre Direções e Painel Admin (Em tempo real)
-    fsSubscreverComunicados((remoteComs) => {
-      if (Array.isArray(remoteComs)) {
-        const current = getStoredComunicadosInstitucionais();
-        const map = new Map(current.map(c => [c.id, c]));
-        const formatted: ComunicadoInstitucional[] = remoteComs.map((item, idx) => {
-          const cid = item.id || `com-fs-${idx}-${Date.now()}`;
-          const local = map.get(cid);
-          return {
-            id: cid,
-            numeroOficio: item.numeroOficio || item.protocolo || local?.numeroOficio || 'OF-2026/001',
-            protocolo: item.protocolo || item.numeroOficio || local?.protocolo || 'OF-2026/001',
-            dataEnvio: item.dataEnvio || local?.dataEnvio || new Date().toISOString().split('T')[0],
-            horaEnvio: item.horaEnvio || local?.horaEnvio || '10:00',
-            fluxo: (item.fluxo || local?.fluxo || 'direcao_para_admin') as any,
-            canal: (item.canal || local?.canal || 'sms') as any,
-            urgencia: (item.urgencia || local?.urgencia || 'Normal') as any,
-            instituicaoOrigemId: item.instituicaoOrigemId || local?.instituicaoOrigemId,
-            instituicaoOrigemNome: item.instituicaoOrigemNome || local?.instituicaoOrigemNome,
-            direcaoOrigemId: item.direcaoOrigemId || local?.direcaoOrigemId,
-            direcaoOrigemNome: item.direcaoOrigemNome || local?.direcaoOrigemNome,
-            destinatarioTipo: (item.destinatarioTipo || local?.destinatarioTipo || 'admin_geral') as any,
-            destinatarioNome: item.destinatarioNome || local?.destinatarioNome || 'Gabinete do Administrador Geral',
-            direcaoDestinoId: item.direcaoDestinoId || local?.direcaoDestinoId || 'admin_geral',
-            direcaoDestinoNome: item.direcaoDestinoNome || local?.direcaoDestinoNome || 'Administração Municipal',
-            remetenteNome: item.remetenteNome || local?.remetenteNome || 'Técnico',
-            remetenteCargo: item.remetenteCargo || local?.remetenteCargo || 'Técnico',
-            remetenteEmail: item.remetenteEmail || local?.remetenteEmail,
-            remetenteTelefone: item.remetenteTelefone || local?.remetenteTelefone,
-            tipoComunicado: (item.tipoComunicado || local?.tipoComunicado || 'Comunicação Oficial') as any,
-            assunto: item.assunto || local?.assunto || 'Assunto',
-            mensagem: item.mensagem || local?.mensagem || '',
-            documentoPdf: item.documentoPdf ? { nome: item.documentoPdf.nome, tamanho: item.documentoPdf.tamanho, dataUrl: item.documentoPdf.dataUrl || '' } : local?.documentoPdf,
-            smsEntregue: item.smsEntregue ?? local?.smsEntregue ?? true,
-            smsOperadora: (item.smsOperadora || local?.smsOperadora) as any,
-            smsNumeroDestino: item.smsNumeroDestino || local?.smsNumeroDestino,
-            smsDataEntrega: item.smsDataEntrega || local?.smsDataEntrega,
-            status: (item.status || local?.status || 'Recebido') as any,
-            despachoOficial: item.despachoOficial || local?.despachoOficial,
-            lido: item.lido ?? local?.lido ?? false
-          };
-        });
-
-        saveStoredComunicadosInstitucionais(formatted);
-      }
-    });
-
-    // 3. Rede de Instituições Municipais (Escolas, Hospitais, Mercados, Cantinas)
-    fsSubscreverInstituicoes((remoteInsts) => {
-      if (Array.isArray(remoteInsts)) {
-        if (remoteInsts.length === 0) {
-          // Se a base remota estiver vazia pela primeira vez, inicializa com as instituições base
-          INSTITUICOES_INICIAIS.forEach(inst => {
-            apiCriarInstituicao(inst).catch(() => {});
-          });
-          return;
-        }
-
-        safeLocalStorageSet(LOCALSTORAGE_KEY_INSTITUICOES, remoteInsts);
-        window.dispatchEvent(new Event('municipal_instituicoes_changed'));
-
-        // Atualizar catálogo de escolas com mapeamento fiel de tipos
-        const escolasRaw = remoteInsts.filter((i: any) => i.categoria === 'escola' || (i.area_setorial && i.area_setorial.toLowerCase().includes('educa')));
-        if (escolasRaw.length > 0) {
-          const escolasMapped: Escola[] = escolasRaw.map(normalizeEscola);
-          safeLocalStorageSet(LOCALSTORAGE_KEY_SCHOOLS, escolasMapped);
-          window.dispatchEvent(new Event('municipal_schools_changed'));
-        }
-
-        // Atualizar catálogo de unidades de saúde / hospitais
-        const healthInsts = remoteInsts.filter((i: any) => i.categoria === 'hospital' || i.categoria === 'centro_saude' || i.categoria === 'posto_saude' || (i.area_setorial && i.area_setorial.toLowerCase().includes('saúd')));
-        if (healthInsts.length > 0) {
-          const healthMapped: HealthFacility[] = healthInsts.map(normalizeHealthFacility);
-          safeLocalStorageSet(LOCALSTORAGE_KEY_HEALTH_FACILITIES, healthMapped);
-          window.dispatchEvent(new Event('municipal_health_changed'));
-        }
-      }
-    });
-
-    // 4. Notícias Oficiais
-    fsSubscreverNoticias((remoteNews) => {
-      if (Array.isArray(remoteNews) && remoteNews.length > 0) {
-        const formatted: ExtendedNewsItem[] = remoteNews.map(n => ({
-          id: String(n.id),
-          title: n.title,
-          summary: n.summary || '',
-          content: n.content || n.summary || '',
-          category: n.category || 'Geral',
-          image: n.image || '',
-          imageUrl: n.image || '',
-          date: n.date || new Date().toISOString().split('T')[0],
-          featured: Boolean(n.featured),
-          author: n.author || 'Gabinete de Comunicação Social',
-          status: 'Publicado',
-          views: n.views || 0,
-          publishedAt: n.publishedAt || n.date || new Date().toISOString()
-        }));
-        safeLocalStorageSet(LOCALSTORAGE_KEY_NEWS, formatted);
-        window.dispatchEvent(new Event('municipal_news_changed'));
-      }
-    });
-
-    // 5. Utilizadores e Contas Administrativas (O Firestore é a fonte de autoridade estrita)
-    fsSubscreverUtilizadores((remoteUsers) => {
-      if (Array.isArray(remoteUsers)) {
-        const currentLocal = getStoredUsers();
-        const localMap = new Map(currentLocal.map(u => [(u.email || '').toLowerCase().trim(), u]));
-
-        const formatted: UserAccountItem[] = remoteUsers.map((u, idx) => {
-          const cleanEmail = (u.email || '').toLowerCase().trim();
-          const localItem = localMap.get(cleanEmail);
-          return {
-            id: u.id || localItem?.id || (idx + 1),
-            nome: u.nome || localItem?.nome || 'Utilizador',
-            email: cleanEmail,
-            senha: u.senha || localItem?.senha || 'admin',
-            cargo: u.cargo || localItem?.cargo || 'Funcionário Municipal',
-            nivel: (u.nivel || localItem?.nivel || 'atendimento') as any,
-            ambitoTipo: (u.ambitoTipo || localItem?.ambitoTipo || 'municipio') as any,
-            direcaoId: u.direcaoId || localItem?.direcaoId,
-            direcaoNome: u.direcaoNome || localItem?.direcaoNome,
-            areaSetorial: u.areaSetorial || localItem?.areaSetorial,
-            instituicoesIds: u.instituicoesIds || localItem?.instituicoesIds,
-            instituicaoDesignada: u.instituicaoDesignada || localItem?.instituicaoDesignada,
-            permissoes: (u.permissoes || localItem?.permissoes || ['visualizar']) as any,
-            modulosAutorizados: (u.modulosAutorizados || localItem?.modulosAutorizados || ['todas']) as any,
-            status: (u.status || localItem?.status || 'Ativa') as any,
-            ultimoAcesso: u.ultimoAcesso || localItem?.ultimoAcesso || 'Ativo agora'
-          };
-        });
-
-        // Adicionar utilizadores locais que ainda não estejam na lista remota
-        currentLocal.forEach(lu => {
-          const luEmail = (lu.email || '').toLowerCase().trim();
-          if (!formatted.some(f => (f.email || '').toLowerCase().trim() === luEmail)) {
-            formatted.push(lu);
-          }
-        });
-
-        // Garantir a presença do Administrador Geral e Adjunto se ainda não persistidos
-        const hasAdminGeral = formatted.some(u => u.nivel === 'admin_geral' || u.email === 'admin.geral@cacuaco.gov.ao');
-        const hasAdminAdjunto = formatted.some(u => u.nivel === 'admin_auxiliar' || u.email === 'admin.adjunto@cacuaco.gov.ao');
-
-        if (!hasAdminGeral) {
-          apiCriarUtilizador(INITIAL_USERS[0]).catch(() => {});
-          formatted.unshift(INITIAL_USERS[0]);
-        }
-        if (!hasAdminAdjunto) {
-          apiCriarUtilizador(INITIAL_USERS[1]).catch(() => {});
-          formatted.push(INITIAL_USERS[1]);
-        }
-
-        const normalizedUsers = deduplicateAndNormalizeUsers(formatted);
-        safeLocalStorageSet(LOCALSTORAGE_KEY_USERS, normalizedUsers);
-        window.dispatchEvent(new Event('municipal_users_changed'));
-      }
-    });
-
-    // 6. Cadastramentos Comerciais
-    fsSubscreverCadastramentos((remoteCads) => {
-      if (Array.isArray(remoteCads)) {
-        safeLocalStorageSet(LOCALSTORAGE_KEY_CADASTRAMENTOS, remoteCads);
-        window.dispatchEvent(new Event('municipal_cadastramentos_changed'));
-      }
-    });
-
-    // 7. Carrossel & Banners da Página Inicial (Sincronização em tempo real)
-    fsSubscreverHeroSlides((remoteSlides) => {
-      if (Array.isArray(remoteSlides) && remoteSlides.length > 0) {
-        const formatted = remoteSlides.map(s => ({
-          ...s,
-          image: sanitizarUrlImagem(s.image, '/IMG-20260703-WA0032.jpg')
-        })).sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
-        safeLocalStorageSet(LOCALSTORAGE_KEY_HERO_SLIDES, formatted);
-        window.dispatchEvent(new Event('cacuaco_hero_slides_changed'));
-      }
-    });
-  } catch (err) {
-    console.warn('Aviso na inicialização dos listeners do Firestore:', err);
-  }
+  // Arquitetura oficial PHP/MySQL: sincronização gerida via initializeRealtimeDataSync() em src/services/apiData.ts
 };
-
-// Iniciar a escuta em tempo real no browser automaticamente
-if (typeof window !== 'undefined') {
-  setTimeout(() => {
-    inicializarSincronizacaoEmTempoReal();
-  }, 200);
-}
-
-// LIMPEZA GERAL DE PROTOCOLOS, ENVIO DIRETO E SMS SOLICITADA PELO UTILIZADOR
-if (typeof window !== 'undefined') {
-  try {
-    const WIPE_FLAG = 'cacuaco_wipe_reset_2026_v3';
-    if (!localStorage.getItem(WIPE_FLAG)) {
-      localStorage.removeItem('cacuaco_protocols_prod_v1');
-      localStorage.removeItem('cacuaco_protocols_data_v2');
-      localStorage.removeItem('cacuaco_protocols_data_v1');
-      localStorage.removeItem('cacuaco_comunicados_instituicao_direcao_v6');
-      localStorage.removeItem('cacuaco_comunicados_institucionais_prod_v1');
-      localStorage.removeItem('cacuaco_content_approval_sms');
-      localStorage.removeItem('cacuaco_transporte_pedidos_prod_v1');
-      localStorage.removeItem('cacuaco_reclamacoes_v1');
-      localStorage.removeItem('cacuaco_notifications_prod_v1');
-      localStorage.removeItem('cacuaco_wipe_reset_2026_v2');
-      safeLocalStorageSet('cacuaco_protocols_prod_v1', []);
-      safeLocalStorageSet('cacuaco_comunicados_instituicao_direcao_v6', []);
-      safeLocalStorageSet('cacuaco_transporte_pedidos_prod_v1', []);
-      safeLocalStorageSet('cacuaco_notifications_prod_v1', []);
-      safeLocalStorageSet(WIPE_FLAG, 'true');
-      window.dispatchEvent(new Event('municipal_protocolos_changed'));
-      window.dispatchEvent(new Event('municipal_protocols_changed'));
-      window.dispatchEvent(new Event('cacuaco_comunicados_changed'));
-      window.dispatchEvent(new Event('municipal_transport_requests_changed'));
-      window.dispatchEvent(new Event('municipal_notifications_changed'));
-      window.dispatchEvent(new Event('municipal_content_sms_changed'));
-      window.dispatchEvent(new Event('municipal_statistics_changed'));
-    }
-  } catch (e) {
-    console.warn('Aviso ao inicializar limpeza de armazenamento local:', e);
-  }
-}
-

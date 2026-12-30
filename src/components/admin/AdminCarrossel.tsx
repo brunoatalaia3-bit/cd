@@ -24,11 +24,9 @@ import {
   AdminHeroSlide, 
   getStoredHeroSlides, 
   saveStoredHeroSlides, 
-  resetStoredHeroSlides,
-  INITIAL_HERO_SLIDES 
+  resetStoredHeroSlides
 } from '../../data/municipalStore';
 import { uploadImagemOtimizada, sanitizarUrlImagem } from '../../utils/imageOptimizer';
-import { isPhpModuleEnabled } from '../../services/phpApiClient';
 import {
   apiListarCarrosselPhp,
   apiSalvarSlideCarrosselPhp,
@@ -75,7 +73,7 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadSlides = async () => {
-    if (isPhpModuleEnabled('carrossel')) {
+    if (true) {
       try {
         const res = await apiListarCarrosselPhp(false);
         const mapped = Array.isArray(res?.data) ? res.data.map(mapCarrosselSlideFromPhp) : [];
@@ -119,7 +117,7 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
 
   const handleOpenAddModal = () => {
     setEditingSlide(null);
-    setFormImage('/IMG-20260703-WA0032.jpg');
+    setFormImage('');
     setFormDocId(null);
     setFormTag('Administração Municipal');
     setFormTitle('');
@@ -153,7 +151,7 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
       return;
     }
 
-    if (isPhpModuleEnabled('carrossel')) {
+    if (true) {
       if (!formDocId) {
         onShowFeedback('Selecione ou carregue uma fotografia pelo uploader para associar o documento oficial no servidor PHP.');
         return;
@@ -181,7 +179,11 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
     }
 
     const currentSlides = [...slides];
-    const safeImage = sanitizarUrlImagem(formImage.trim(), '/IMG-20260703-WA0032.jpg');
+    const safeImage = sanitizarUrlImagem(formImage.trim(), '');
+    if (!safeImage) {
+      onShowFeedback('Por favor carregue uma fotografia válida para o slide do carrossel.');
+      return;
+    }
 
     if (editingSlide) {
       // Retificar slide existente
@@ -228,7 +230,7 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
       onShowFeedback('Ação restrita ao Administrador da Plataforma Digital.');
       return;
     }
-    if (isPhpModuleEnabled('carrossel')) {
+    if (true) {
       const target = slides.find(s => s.id === slideId);
       if (!target) return;
       try {
@@ -264,7 +266,7 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
       return;
     }
     if (confirm('Tem a certeza de que deseja remover esta fotografia do Carrossel do Início?')) {
-      if (isPhpModuleEnabled('carrossel')) {
+      if (true) {
         try {
           await apiEliminarSlideCarrosselPhp(slideId);
           await loadSlides();
@@ -294,7 +296,7 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
     newSlides[targetIndex] = temp;
 
     const reindexed = newSlides.map((s, idx) => ({ ...s, ordem: idx + 1 }));
-    if (isPhpModuleEnabled('carrossel')) {
+    if (true) {
       try {
         await Promise.all([
           apiSalvarSlideCarrosselPhp(reindexed[index]),
@@ -317,13 +319,13 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
       onShowFeedback('Ação Bloqueada: Apenas o Administrador da Plataforma Digital pode alterar ou restaurar fotografias do carrossel.');
       return;
     }
-    if (isPhpModuleEnabled('carrossel')) {
+    if (true) {
       onShowFeedback('Em modo PHP/MySQL, gira e edite as fotografias diretamente na lista do carrossel.');
       return;
     }
-    if (confirm('Deseja restaurar as 6 fotografias oficiais padrão da Administração no carrossel?')) {
+    if (confirm('Deseja limpar todos os slides locais do carrossel?')) {
       resetStoredHeroSlides();
-      onShowFeedback('Fotografias padrão da Administração restauradas com sucesso!');
+      onShowFeedback('Slides locais do carrossel limpos com sucesso.');
     }
   };
 
@@ -332,71 +334,68 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
       
-      {/* Banner Informativo de Restrição de Postagem */}
+      {/* Informação de Restrição de Postagem */}
       {!isAuthorized && (
-        <div className="p-4 bg-gradient-to-r from-amber-50 via-yellow-50 to-orange-50 border border-amber-200 rounded-2xl flex items-start gap-3.5 shadow-xs">
-          <div className="p-2 bg-amber-500 text-slate-950 rounded-xl shrink-0 mt-0.5 shadow-xs">
-            <ShieldAlert className="w-5 h-5" />
+        <div className="p-4 bg-white border border-slate-200 border-l-4 border-l-amber-500 rounded-xl flex items-start gap-3">
+          <div className="p-2 bg-amber-50 text-amber-700 rounded-lg shrink-0 mt-0.5">
+            <ShieldAlert className="w-4 h-4" />
           </div>
-          <div className="text-xs space-y-1 text-slate-800">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-extrabold text-amber-900 uppercase tracking-wide">
-                Modo de Consulta & Supervisão
-              </span>
-              <span className="bg-amber-100 text-amber-900 font-bold px-2 py-0.5 rounded text-[10px]">
-                Apenas Administrador da Plataforma Digital pode postar/publicar
-              </span>
-            </div>
-            <p className="text-slate-700 leading-relaxed font-medium">
-              Conforme as diretrizes institucionais, a <strong>publicação, adição, ordenação e gestão de fotografias no Carrossel da Página Inicial</strong> é de <strong>competência exclusiva do Administrador da Plataforma Digital</strong>. Os restantes perfis têm acesso de consulta para acompanhamento e supervisão.
+          <div className="text-xs space-y-1 text-slate-700">
+            <p className="font-bold text-slate-900">
+              Modo de Consulta & Supervisão · Gestão do Administrador da Plataforma Digital
+            </p>
+            <p className="text-slate-600 leading-relaxed">
+              A publicação, ordenação e gestão de fotografias no Carrossel da Página Inicial são da competência do <strong>Administrador da Plataforma Digital</strong>.
             </p>
           </div>
         </div>
       )}
 
-      {/* Editorial Header Banner */}
-      <div className="bg-white p-5 sm:p-6 border border-slate-200 rounded-2xl shadow-xs space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <div className="p-2 bg-[#1054A3] text-white rounded-xl">
-                <Layers className="w-5 h-5" />
+      {/* Editorial Header */}
+      <div className="bg-white p-4 sm:p-5 border border-slate-200 rounded-2xl space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 bg-blue-50 text-[#1054A3] rounded-lg shrink-0">
+                <Layers className="w-4 h-4" />
               </div>
-              <div>
-                <h3 className="text-base sm:text-lg font-extrabold text-[#1054A3] uppercase tracking-wide">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-bold text-slate-900">
                   Gestão do Carrossel do Início
                 </h3>
-                <p className="text-xs text-slate-500 font-medium">
-                  Controle as fotografias oficiais da Administração Municipal de Cacuaco em rotação no topo do portal.
+                <p className="text-xs text-slate-500">
+                  Controle as fotografias oficiais em rotação no topo do portal.
                 </p>
               </div>
             </div>
           </div>
 
           {/* Action Buttons */}
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
             {isAuthorized ? (
               <>
                 <button
+                  type="button"
                   onClick={handleResetDefaults}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-all cursor-pointer border border-slate-200"
-                  title="Restaurar as 6 fotos originais oficiais"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer border border-slate-200"
+                  title="Limpar slides locais do carrossel"
                 >
                   <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Restaurar Originais</span>
+                  <span>Limpar Slides</span>
                 </button>
 
                 <button
+                  type="button"
                   onClick={handleOpenAddModal}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#1054A3] hover:bg-[#0A3261] rounded-xl shadow-sm hover:shadow-md transition-all cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#1054A3] hover:bg-[#0A3261] rounded-xl transition-colors cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Adicionar Fotografia</span>
                 </button>
               </>
             ) : (
-              <span className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-slate-500 bg-slate-100 rounded-xl border border-slate-200">
-                <Lock className="w-3.5 h-3.5 text-amber-500" />
+              <span className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-500 bg-slate-100 rounded-xl border border-slate-200">
+                <Lock className="w-3.5 h-3.5 text-amber-600" />
                 <span>Exclusivo Administrador da Plataforma Digital</span>
               </span>
             )}
@@ -599,7 +598,7 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
                     value={formImage}
                     aspectRatio="banner"
                     onChange={(caminho, previewUrl, stats) => {
-                      const finalUrl = sanitizarUrlImagem(previewUrl || caminho, '/IMG-20260703-WA0032.jpg');
+                      const finalUrl = sanitizarUrlImagem(previewUrl || caminho, '');
                       setFormImage(finalUrl);
                       if (stats?.docId) {
                         setFormDocId(stats.docId);
@@ -609,7 +608,7 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
                       }
                     }}
                     onRemove={() => {
-                      setFormImage('/IMG-20260703-WA0032.jpg');
+                      setFormImage('');
                       setFormDocId(null);
                     }}
                     helpText="Otimização automática para 1920×900 WebP de alta velocidade com compressão inteligente."
@@ -624,7 +623,7 @@ export const AdminCarrossel: React.FC<AdminCarrosselProps> = ({ onShowFeedback, 
                       type="text"
                       value={formImage}
                       onChange={(e) => setFormImage(e.target.value)}
-                      placeholder="ex: uploads/banners/banner_123.webp ou /IMG-20260703-WA0032.jpg"
+                      placeholder="Ex: /api/v1/documentos/download.php?id=..."
                       className="w-full text-xs p-2 bg-white border border-slate-300 rounded-lg focus:border-[#1054A3] focus:outline-none"
                       required
                     />

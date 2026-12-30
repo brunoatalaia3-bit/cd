@@ -16,7 +16,8 @@ $email = strtolower(trim((string)($input['email'] ?? '')));
 $senha = (string)($input['senha'] ?? '');
 $telefone = trim((string)($input['telefone'] ?? ''));
 $cargo = trim((string)($input['cargo'] ?? ''));
-$perfilCodigo = trim((string)($input['perfil'] ?? $input['perfil_codigo'] ?? ''));
+$perfilCodigoRaw = strtolower(trim((string)($input['perfil'] ?? $input['perfil_codigo'] ?? '')));
+$perfilCodigo = ($perfilCodigoRaw === 'admin_auxiliar' || $perfilCodigoRaw === 'admin_adjunto') ? 'admin_tecnico' : $perfilCodigoRaw;
 $ambito = trim((string)($input['ambito'] ?? ''));
 $direcaoId = isset($input['direcao_id']) && $input['direcao_id'] !== '' ? (int)$input['direcao_id'] : null;
 $departamentoId = isset($input['departamento_id']) && $input['departamento_id'] !== '' ? (int)$input['departamento_id'] : null;
@@ -43,21 +44,52 @@ try {
         sendJsonResponse(false, 'Perfil de acesso inválido.', null, 400);
     }
 
-    // Impede criação de perfil com hierarquia superior à do próprio ator
-    if ($actor['perfil_codigo'] !== 'admin_geral' && (int)$perfil['nivel_hierarquia'] <= (int)$actor['nivel_hierarquia']) {
+    // Impede criação de perfil admin_geral por perfis inferiores; admin_tecnico pode criar secretaria_geral e níveis operacionais
+    $targetHier = (int)$perfil['nivel_hierarquia'];
+    $actorHier = (int)$actor['nivel_hierarquia'];
+    $isAdminTecnicoCreatingPeer = ($actor['perfil_codigo'] === 'admin_tecnico' && $perfil['codigo'] !== 'admin_geral' && $perfil['codigo'] !== 'admin_tecnico' && $targetHier > 1);
+    if ($actor['perfil_codigo'] !== 'admin_geral' && !$isAdminTecnicoCreatingPeer && $targetHier <= $actorHier) {
         sendJsonResponse(false, 'Não pode criar um utilizador com perfil igual ou superior ao seu.', null, 403);
     }
 
     $ambitoFinal = in_array($ambito, ['municipio', 'direcao', 'instituicao'], true) ? $ambito : $perfil['ambito_padrao'];
 
-    if ($perfil['codigo'] === 'coordenador_instituicao') {
+    if ($perfil['codigo'] === 'coordenador_instituicao' || $ambitoFinal === 'instituicao') {
         $ambitoFinal = 'instituicao';
         if ($instituicaoId === null || $instituicaoId <= 0) {
-            sendJsonResponse(false, 'O coordenador de instituição deve estar vinculado a uma instituição válida.', null, 400);
+            sendJsonResponse(false, 'Não é permitido criar um coordenador de instituição sem associá-lo a uma escola ou instituição válida.', null, 422);
         }
     }
-    if ($perfil['codigo'] === 'gestor_direcao' && ($direcaoId === null || $direcaoId <= 0)) {
-        sendJsonResponse(false, 'O gestor de direção deve estar vinculado a uma direção válida.', null, 400);
+    if ($perfil['codigo'] === 'gestor_direcao' && $estado === 'ativo' && ($direcaoId === null || $direcaoId <= 0)) {
+        sendJsonResponse(false, 'Para ativar um gestor de direção é obrigatório associar uma direção municipal válida (ou crie como pendente).', null, 422);
+    }
+
+    if ($direcaoId !== null && $direcaoId > 0) {
+        $chkDir = $db->prepare('SELECT id FROM direcoes WHERE id = :did AND ativo = 1 AND eliminado_em IS NULL LIMIT 1');
+        $chkDir->execute([':did' => $direcaoId]);
+        if (!$chkDir->fetch()) {
+            sendJsonResponse(false, 'Direção municipal indicada não encontrada.', null, 422);
+        }
+    }
+    if ($instituicaoId !== null && $instituicaoId > 0) {
+        $chkInst = $db->prepare('SELECT id, direcao_id FROM instituicoes WHERE id = :iid AND eliminado_em IS NULL LIMIT 1');
+        $chkInst->execute([':iid' => $instituicaoId]);
+        $instRow = $chkInst->fetch();
+        if (!$instRow) {
+            sendJsonResponse(false, 'Instituição indicada não encontrada ou arquivada.', null, 422);
+        }
+        $instDirecaoId = (int)$instRow['direcao_id'];
+        if ($direcaoId !== null && $direcaoId !== $instDirecaoId) {
+            sendJsonResponse(false, 'A direção municipal selecionada não corresponde à direção da instituição indicada.', null, 422);
+        }
+        $direcaoId = $instDirecaoId;
+        if ($perfil['codigo'] === 'coordenador_instituicao' && $estado === 'ativo') {
+            $chkCoord = $db->prepare('SELECT utilizador_id FROM instituicao_coordenador_ativo WHERE instituicao_id = :iid LIMIT 1');
+            $chkCoord->execute([':iid' => $instituicaoId]);
+            if ($chkCoord->fetchColumn() !== false) {
+                sendJsonResponse(false, 'Esta instituição já possui um coordenador ativo. Substitua-o pela edição da instituição ou utilizador.', null, 409);
+            }
+        }
     }
 
     $hash = password_hash($senha, PASSWORD_DEFAULT);
@@ -89,7 +121,7 @@ try {
     ]);
     $newId = (int)$db->lastInsertId();
 
-    if ($perfil['codigo'] === 'coordenador_instituicao' && $estado === 'ativo') {
+    if ($perfil['codigo'] === 'coordenador_instituicao' && $estado === 'ativo' && $instituicaoId !== null && $instituicaoId > 0) {
         $coordStmt = $db->prepare(
             'INSERT INTO instituicao_coordenador_ativo (instituicao_id, utilizador_id, atribuido_por_id, atribuido_em)
              VALUES (:inst, :uid, :actor, :agora)'

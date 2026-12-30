@@ -21,17 +21,24 @@ try {
     $agora = utcNow();
 
     $db->beginTransaction();
+    $curStmt = $db->prepare('SELECT id, direcao_atual_id FROM protocolos WHERE id = :id AND eliminado_em IS NULL LIMIT 1 FOR UPDATE');
+    $curStmt->execute([':id' => $id]);
+    $current = $curStmt->fetch();
+    if (!$current) {
+        $db->rollBack();
+        sendJsonResponse(false, 'Protocolo não encontrado.', null, 404);
+    }
+
+    if (!isMunicipalWideUser($user)) {
+        enforceDirectionScope($user, $current['direcao_atual_id'] !== null ? (int)$current['direcao_atual_id'] : null);
+    }
+
     $stmt = $db->prepare(
         "UPDATE protocolos
          SET eliminado_em = :elim, estado = 'arquivado', atualizado_em = :atualizado
          WHERE id = :id AND eliminado_em IS NULL"
     );
     $stmt->execute([':elim' => $agora, ':atualizado' => $agora, ':id' => $id]);
-
-    if ($stmt->rowCount() === 0) {
-        $db->rollBack();
-        sendJsonResponse(false, 'Protocolo não encontrado.', null, 404);
-    }
 
     logAudit($db, $user['id'], 'PROTOCOLO_ELIMINADO_LOGICO', 'protocolos', 'protocolos', $id, 'Protocolo marcado como eliminado logicamente (soft delete).');
     $db->commit();

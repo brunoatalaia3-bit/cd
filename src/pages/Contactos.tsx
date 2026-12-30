@@ -2,16 +2,19 @@ import React, { useState, useEffect } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import {
   Phone, Mail, Clock, MapPin, CheckCircle2, MessageSquare, AlertTriangle,
-  Users, Search, FileText, Send, ArrowRight, AlertCircle, Store, Download, Smartphone, Copy, Check
+  Users, Search, FileText, Send, ArrowRight, AlertCircle, Store, Download, Smartphone, Copy, Check, HelpCircle
 } from 'lucide-react';
 import { Breadcrumb } from '../components/Breadcrumb';
 import { FileUpload, UploadedFileMock } from '../components/common/FileUpload';
+import { FAQ } from '../components/FAQ';
 import {
-  getContactosData, ContactosData, createNewProtocol,
-  getStoredProtocols, CitizenProtocol
+  getContactosData, ContactosData, createNewProtocolAsync,
+  getStoredProtocols, CitizenProtocol, sincronizarConfiguracoesPortalPhp,
+  getStoredFaqs, sincronizarFaqsComMySQL, StoredFAQItem
 } from '../data/municipalStore';
 import { apiConsultarProtocolo } from '../services/apiConfig';
 import { extrairChavesBuscaProtocolo } from '../utils/protocolSearch';
+import { obterTokenSessao } from '../utils/session';
 import {
   descarregarSomenteFichaOficial,
   converterProtocoloParaPdfOptions
@@ -38,11 +41,23 @@ export const Contactos: React.FC = () => {
   const [selectedChannel, setSelectedChannel] = useState<'geral' | 'cmpc' | 'conselhos' | 'cadastramento'>(getInitialChannel(rawTab));
   const [activeSubTab, setActiveSubTab] = useState<string>(rawTab === 'cmpc' || rawTab === 'conselhos' ? 'contacto' : rawTab);
   const [contactosInfo, setContactosInfo] = useState<ContactosData>(getContactosData());
+  const [faqs, setFaqs] = useState<StoredFAQItem[]>(() => getStoredFaqs().filter(f => f.status !== 'Rascunho'));
 
   useEffect(() => {
     const handleDataChange = () => setContactosInfo(getContactosData());
+    const handleFaqChange = () => setFaqs(getStoredFaqs().filter(f => f.status !== 'Rascunho'));
+
+    void sincronizarConfiguracoesPortalPhp().then(handleDataChange);
+    void sincronizarFaqsComMySQL().then((list) => setFaqs(list.filter(f => f.status !== 'Rascunho')));
+
     window.addEventListener('municipal_data_changed', handleDataChange);
-    return () => window.removeEventListener('municipal_data_changed', handleDataChange);
+    window.addEventListener('municipal_contactos_changed', handleDataChange);
+    window.addEventListener('municipal_faqs_changed', handleFaqChange);
+    return () => {
+      window.removeEventListener('municipal_data_changed', handleDataChange);
+      window.removeEventListener('municipal_contactos_changed', handleDataChange);
+      window.removeEventListener('municipal_faqs_changed', handleFaqChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -73,12 +88,18 @@ export const Contactos: React.FC = () => {
   const [submitted, setSubmitted] = useState(false);
   const [generatedProtocol, setGeneratedProtocol] = useState<CitizenProtocol | null>(null);
   const [consentError, setConsentError] = useState<string | null>(null);
+  const [isSubmittingProtocol, setIsSubmittingProtocol] = useState(false);
+  const [submitProtocolError, setSubmitProtocolError] = useState<string | null>(null);
 
   // Estados da Consulta de Protocolo
   const [searchProtocolInput, setSearchProtocolInput] = useState(() => searchParams.get('codigo') || '');
+  const [searchVerificationInput, setSearchVerificationInput] = useState(() => searchParams.get('bi') || searchParams.get('telefone') || '');
   const [foundProtocol, setFoundProtocol] = useState<CitizenProtocol | null>(null);
   const [protocolSearchAttempted, setProtocolSearchAttempted] = useState(false);
+  const [protocolSearchError, setProtocolSearchError] = useState<string | null>(null);
+  const [isSearchingProtocol, setIsSearchingProtocol] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const hasStaffSession = Boolean(obterTokenSessao());
 
   const resetForm = () => {
     setFormNome('');
@@ -115,9 +136,10 @@ export const Contactos: React.FC = () => {
     }
   }, [selectedChannel, activeSubTab]);
 
-  const handleFormSubmit = (e: React.FormEvent) => {
+  const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setConsentError(null);
+    setSubmitProtocolError(null);
 
     if (!formConsentimento) {
       setConsentError('É necessário confirmar o consentimento para submeter o pedido.');
@@ -160,51 +182,80 @@ export const Contactos: React.FC = () => {
       canalOrigemEnvio = 'contacto_geral';
     }
 
-    const created = createNewProtocol({
-      cidadaoNome: formNome.trim(),
-      cidadaoEmail: formEmail.trim(),
-      cidadaoTelefone: formTelefone.trim(),
-      bi: formBI.trim(),
-      distrito: formDistrito,
-      bairro: formBairro.trim() || 'Não especificado',
-      tipoPedido: tipoEnvio,
-      categoria: catEnvio,
-      prioridade: prioridadeEnvio,
-      assunto: assuntoEnvio,
-      mensagem: descricaoEnvio,
-      anexos: formAnexos,
-      canalOrigem: canalOrigemEnvio,
-      conselhoAlvo: conselhoAlvoEnvio,
-      nomeConselhoAlvo: nomeConselhoAlvoEnvio,
-      organizacaoRepresentada: organizacaoEnvio
-    });
+    setIsSubmittingProtocol(true);
+    try {
+      const created = await createNewProtocolAsync({
+        cidadaoNome: formNome.trim(),
+        cidadaoEmail: formEmail.trim(),
+        cidadaoTelefone: formTelefone.trim(),
+        bi: formBI.trim(),
+        distrito: formDistrito,
+        bairro: formBairro.trim() || 'Não especificado',
+        tipoPedido: tipoEnvio,
+        categoria: catEnvio,
+        prioridade: prioridadeEnvio,
+        assunto: assuntoEnvio,
+        mensagem: descricaoEnvio,
+        anexos: formAnexos,
+        canalOrigem: canalOrigemEnvio,
+        conselhoAlvo: conselhoAlvoEnvio,
+        nomeConselhoAlvo: nomeConselhoAlvoEnvio,
+        organizacaoRepresentada: organizacaoEnvio
+      });
 
-    setGeneratedProtocol(created);
-    setSubmitted(true);
+      setGeneratedProtocol(created);
+      setSubmitted(true);
+    } catch (err: any) {
+      setSubmitProtocolError(
+        err?.message || 'Não foi possível registar o protocolo na base de dados oficial. Tente novamente.'
+      );
+    } finally {
+      setIsSubmittingProtocol(false);
+    }
   };
 
-  const executarBuscaProtocolo = async (rawQuery: string) => {
+  const executarBuscaProtocolo = async (rawQuery: string, rawVerification?: string) => {
     const query = rawQuery.trim();
+    const verif = (rawVerification ?? searchVerificationInput).trim();
     if (!query) return;
 
+    setIsSearchingProtocol(true);
+    setProtocolSearchError(null);
+    setFoundProtocol(null);
+
+    if (!hasStaffSession && !verif) {
+      setProtocolSearchError('Para consulta pública, informe também o BI/NIF ou o telefone utilizado no pedido.');
+      setProtocolSearchAttempted(true);
+      setIsSearchingProtocol(false);
+      return;
+    }
+
+    const digitsOnly = verif.replace(/[^0-9]/g, '');
+    const looksLikePhone = digitsOnly.length >= 7 && !/[a-zA-Z]/.test(verif);
+    const verificacaoPublica = verif
+      ? looksLikePhone
+        ? { telefone: verif }
+        : { bi: verif }
+      : undefined;
+
     try {
-      const res = await apiConsultarProtocolo(query);
-      if (res && (res.protocolo || res.numeroProtocolo || res.cidadao_nome || res.cidadaoNome)) {
+      const res = await apiConsultarProtocolo(query, verificacaoPublica);
+      if (res && (res.protocolo || res.numeroProtocolo || res.cidadao_nome || res.cidadaoNome || res.assunto)) {
         const p = res;
         setFoundProtocol({
           id: String(p.id || 'p-1'),
           protocolo: p.protocolo || p.numeroProtocolo || query,
           cidadaoNome: p.cidadao_nome || p.cidadaoNome || 'Munícipe',
           cidadaoEmail: p.cidadao_email || p.cidadaoEmail || '',
-          cidadaoTelefone: p.cidadao_telefone || p.cidadaoTelefone || '',
-          bi: p.bi || '',
+          cidadaoTelefone: p.cidadao_telefone || p.cidadaoTelefone || verif || '',
+          bi: p.bi || (!looksLikePhone ? verif : ''),
           distrito: p.distrito || 'Sede',
           bairro: p.bairro || '',
           tipoPedido: (p.tipo_pedido || p.tipoPedido || 'Pedido de Informação') as any,
           categoria: p.categoria || 'Geral',
           prioridade: (p.prioridade || 'Média') as any,
           assunto: p.assunto || '',
-          mensagem: p.mensagem || p.descricao || '',
+          mensagem: p.mensagem || p.descricao || p.assunto || '',
           anexos: p.anexos,
           dadosCriacaoEntidade: p.dadosCriacaoEntidade,
           canalOrigem: p.canalOrigem || p.canal_origem,
@@ -217,64 +268,84 @@ export const Contactos: React.FC = () => {
           respostaOficial: p.respostaOficial || p.resposta_admin || p.resposta,
           respondidoPor: p.respondidoPor || p.respondido_por,
           dataResposta: p.dataResposta || p.data_resposta,
-          historicoTramitacao: Array.isArray(p.historicoTramitacao)
+          historicoTramitacao: Array.isArray(p.historicoTramitacao) && p.historicoTramitacao.length > 0
             ? p.historicoTramitacao
             : [
                 {
                   data: p.data_submissao || p.dataSubmissao || new Date().toISOString().split('T')[0],
                   acao: 'Registo Oficial',
                   responsavel: p.cidadao_nome || p.cidadaoNome || 'Munícipe',
-                  setor: 'Atendimento',
+                  setor: p.setor_responsavel || p.setorResponsavel || 'Atendimento',
                   observacao: 'Protocolo registado na base de dados oficial.'
                 }
               ]
         });
         setProtocolSearchAttempted(true);
+        setIsSearchingProtocol(false);
         return;
       }
-    } catch {
-      // continua busca local caso servidor não localize
+
+      setFoundProtocol(null);
+      setProtocolSearchAttempted(true);
+      setIsSearchingProtocol(false);
+      return;
+    } catch (err: any) {
+      if (err?.status === 401 || err?.status === 403) {
+        setFoundProtocol(null);
+        setProtocolSearchError(err?.message || 'Os dados de verificação não correspondem a este protocolo.');
+        setProtocolSearchAttempted(true);
+        setIsSearchingProtocol(false);
+        return;
+      }
+
+      const keys = extrairChavesBuscaProtocolo(query);
+      const list = getStoredProtocols();
+      const match = list.find(p => {
+        const pNum = (p.protocolo || '').toLowerCase();
+        const pNumNoDash = pNum.replace(/[^a-z0-9]/g, '');
+        const codeMatches =
+          pNum === keys.codeLower ||
+          pNum === keys.rawLower ||
+          (keys.codeNoSpecial.length >= 4 && pNumNoDash.includes(keys.codeNoSpecial));
+        if (!codeMatches) return false;
+        if (hasStaffSession) return true;
+        const verifLower = verif.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+        const pBi = (p.bi || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+        const pTelDigits = (p.cidadaoTelefone || '').replace(/[^0-9]/g, '');
+        const verifDigits = verif.replace(/[^0-9]/g, '');
+        return (
+          (pBi !== '' && verifLower === pBi) ||
+          (verifDigits.length >= 7 && pTelDigits.length >= 7 && pTelDigits.slice(-9) === verifDigits.slice(-9))
+        );
+      });
+      setFoundProtocol(match || null);
+      if (!match && err?.message) {
+        setProtocolSearchError(err.message);
+      }
+      setProtocolSearchAttempted(true);
+      setIsSearchingProtocol(false);
     }
-
-    const keys = extrairChavesBuscaProtocolo(query);
-    const list = getStoredProtocols();
-    const match = list.find(p => {
-      const pNum = (p.protocolo || '').toLowerCase();
-      const pNumNoDash = pNum.replace(/[^a-z0-9]/g, '');
-      const pBi = (p.bi || '').toLowerCase();
-      const pBiNoDash = pBi.replace(/[^a-z0-9]/g, '');
-      const pTel = (p.cidadaoTelefone || '').toLowerCase().replace(/[^0-9]/g, '');
-      const pTelTail = pTel.length >= 9 ? pTel.slice(-9) : pTel;
-      const pNome = (p.cidadaoNome || '').toLowerCase();
-
-      return (
-        pNum === keys.codeLower ||
-        pNum === keys.rawLower ||
-        (keys.codeNoSpecial.length >= 4 && pNumNoDash.includes(keys.codeNoSpecial)) ||
-        (pNumNoDash.length >= 6 && keys.rawNoSpecial.includes(pNumNoDash)) ||
-        (keys.rawLower.length >= 4 && pBi === keys.rawLower) ||
-        (keys.codeNoSpecial.length >= 6 && pBiNoDash.includes(keys.codeNoSpecial)) ||
-        (keys.phoneTail.length >= 7 && (pTel.includes(keys.phoneTail) || pTelTail === keys.phoneTail)) ||
-        (keys.rawLower.length >= 4 && pNome.includes(keys.rawLower))
-      );
-    });
-    setFoundProtocol(match || null);
-    setProtocolSearchAttempted(true);
   };
 
   useEffect(() => {
     const codigoUrl = searchParams.get('codigo') || '';
+    const verifUrl = searchParams.get('bi') || searchParams.get('telefone') || '';
     if (codigoUrl.trim()) {
       setSearchProtocolInput(codigoUrl.trim());
+      if (verifUrl.trim()) {
+        setSearchVerificationInput(verifUrl.trim());
+      }
       setSelectedChannel('geral');
       setActiveSubTab('protocolo');
-      executarBuscaProtocolo(codigoUrl.trim());
+      if (verifUrl.trim() || obterTokenSessao()) {
+        void executarBuscaProtocolo(codigoUrl.trim(), verifUrl.trim());
+      }
     }
   }, [searchParams]);
 
   const handleSearchProtocol = async (e: React.FormEvent) => {
     e.preventDefault();
-    await executarBuscaProtocolo(searchProtocolInput);
+    await executarBuscaProtocolo(searchProtocolInput, searchVerificationInput);
   };
 
   const getStatusColor = (status: CitizenProtocol['status']) => {
@@ -366,6 +437,8 @@ export const Contactos: React.FC = () => {
           type="button"
           onClick={() => {
             setSearchProtocolInput(prot.protocolo);
+            setSearchVerificationInput(prot.bi || prot.cidadaoTelefone || '');
+            setProtocolSearchError(null);
             setFoundProtocol(prot);
             setProtocolSearchAttempted(true);
             setSelectedChannel('geral');
@@ -506,22 +579,42 @@ export const Contactos: React.FC = () => {
                       Acompanhamento de Protocolo
                     </h2>
                     <p className="text-xs text-[#64748b] mt-1">
-                      Insira o código do protocolo (ex.: PROT-2026-000001) ou o telefone principal registado.
+                      Insira o número do protocolo recebido e o BI/NIF ou telefone registado no pedido para consultar o estado oficial.
                     </p>
                   </div>
 
                   <form onSubmit={handleSearchProtocol} className="space-y-3">
-                    <input
-                      type="text"
-                      required
-                      value={searchProtocolInput}
-                      onChange={(e) => setSearchProtocolInput(e.target.value)}
-                      placeholder="Ex: PROT-2026-000001 ou +244 923 000 000"
-                      className={inputClass}
-                    />
-                    <button type="submit" className={submitBtnClass}>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className={labelClass}>
+                          Número de Protocolo <span className="text-rose-600">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={searchProtocolInput}
+                          onChange={(e) => setSearchProtocolInput(e.target.value)}
+                          placeholder="Ex: PROT-2026-A1B2C3"
+                          className={inputClass}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelClass}>
+                          BI/NIF ou Telefone Registado {!hasStaffSession && <span className="text-rose-600">*</span>}
+                        </label>
+                        <input
+                          type="text"
+                          required={!hasStaffSession}
+                          value={searchVerificationInput}
+                          onChange={(e) => setSearchVerificationInput(e.target.value)}
+                          placeholder={hasStaffSession ? 'Opcional para técnicos autenticados' : 'Ex: +244 923 000 000 ou BI'}
+                          className={inputClass}
+                        />
+                      </div>
+                    </div>
+                    <button type="submit" disabled={isSearchingProtocol} className={submitBtnClass}>
                       <Search className="w-4 h-4" />
-                      <span>Consultar Protocolo</span>
+                      <span>{isSearchingProtocol ? 'A Consultar Protocolo...' : 'Consultar Protocolo'}</span>
                     </button>
                   </form>
                 </div>
@@ -633,9 +726,11 @@ export const Contactos: React.FC = () => {
                     ) : (
                       <div className="bg-white border border-[#e2e8f0] rounded-xl p-6 text-center space-y-2">
                         <AlertCircle className="w-6 h-6 text-rose-600 mx-auto" />
-                        <h3 className="font-semibold text-sm text-[#0f172a]">Protocolo não encontrado</h3>
+                        <h3 className="font-semibold text-sm text-[#0f172a]">
+                          {protocolSearchError ? 'Não foi possível validar a consulta' : 'Protocolo não encontrado'}
+                        </h3>
                         <p className="text-xs text-[#64748b]">
-                          Não existe registo para "{searchProtocolInput}". Verifique o código ou número inserido.
+                          {protocolSearchError || `Não existe registo para "${searchProtocolInput}". Verifique o código e o BI/telefone inseridos.`}
                         </p>
                       </div>
                     )}
@@ -795,13 +890,13 @@ export const Contactos: React.FC = () => {
                   </span>
                 </label>
 
-                {consentError && (
-                  <p className="text-xs text-rose-600">{consentError}</p>
+                {(consentError || submitProtocolError) && (
+                  <p className="text-xs text-rose-600">{consentError || submitProtocolError}</p>
                 )}
 
-                <button type="submit" className={submitBtnClass}>
+                <button type="submit" disabled={isSubmittingProtocol} className={submitBtnClass}>
                   <Send className="w-4 h-4" />
-                  <span>Enviar Pedido e Gerar Protocolo</span>
+                  <span>{isSubmittingProtocol ? 'A Registar Protocolo...' : 'Enviar Pedido e Gerar Protocolo'}</span>
                 </button>
               </form>
             )}
@@ -939,13 +1034,13 @@ export const Contactos: React.FC = () => {
                   </span>
                 </label>
 
-                {consentError && (
-                  <p className="text-xs text-rose-600">{consentError}</p>
+                {(consentError || submitProtocolError) && (
+                  <p className="text-xs text-rose-600">{consentError || submitProtocolError}</p>
                 )}
 
-                <button type="submit" className={submitBtnClass}>
+                <button type="submit" disabled={isSubmittingProtocol} className={submitBtnClass}>
                   <Send className="w-4 h-4" />
-                  <span>Enviar Denúncia Urgente à CMPC</span>
+                  <span>{isSubmittingProtocol ? 'A Registar Protocolo...' : 'Enviar Denúncia Urgente à CMPC'}</span>
                 </button>
               </form>
             )}
@@ -1083,18 +1178,44 @@ export const Contactos: React.FC = () => {
                   </span>
                 </label>
 
-                {consentError && (
-                  <p className="text-xs text-rose-600">{consentError}</p>
+                {(consentError || submitProtocolError) && (
+                  <p className="text-xs text-rose-600">{consentError || submitProtocolError}</p>
                 )}
 
-                <button type="submit" className={submitBtnClass}>
+                <button type="submit" disabled={isSubmittingProtocol} className={submitBtnClass}>
                   <Send className="w-4 h-4" />
-                  <span>Submeter Proposta ao Conselho Municipal</span>
+                  <span>{isSubmittingProtocol ? 'A Registar Protocolo...' : 'Submeter Proposta ao Conselho Municipal'}</span>
                 </button>
               </form>
             )}
           </div>
         )}
+
+        {/* Secção Pública de Perguntas Frequentes (FAQ) */}
+        <section className="bg-white border border-[#e2e8f0] rounded-xl p-6 sm:p-8 space-y-4">
+          <div className="flex items-center gap-2.5 border-b border-[#e2e8f0] pb-3">
+            <HelpCircle className="w-5 h-5 text-[#1e3a8a]" />
+            <div>
+              <h2 className="text-base font-bold text-[#0f172a]">Perguntas Frequentes (FAQ)</h2>
+              <p className="text-xs text-[#64748b]">Esclarecimentos oficiais sobre atendimento, protocolos e serviços municipais.</p>
+            </div>
+          </div>
+
+          {faqs.length > 0 ? (
+            <FAQ
+              items={faqs.map((f) => ({
+                id: f.id,
+                question: f.question,
+                answer: f.answer,
+                category: f.category || 'Geral'
+              }))}
+            />
+          ) : (
+            <p className="text-xs text-[#64748b] italic">
+              Nenhuma pergunta frequente publicada no momento.
+            </p>
+          )}
+        </section>
 
         {/* Rodapé discreto com contactos do Gabinete de Atendimento (em coluna única organizada) */}
         <div className="bg-white border border-[#e2e8f0] rounded-xl p-5 space-y-3 text-xs text-[#64748b]">

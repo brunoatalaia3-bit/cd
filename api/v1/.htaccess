@@ -1,0 +1,29 @@
+# =====================================================================
+# PROTEÇÃO DO DIRETÓRIO API v1 — APACHE 2.2 / 2.4 (AngoWeb / cPanel)
+# Bloqueia acesso HTTP direto a ficheiros de configuração, segredos,
+# middlewares internos, instaladores CLI e documentação.
+# =====================================================================
+
+<FilesMatch "^(config\.php|config\.local\.php(\.example)?|contas_iniciais\.local\.php(\.example)?|db\.php|auth_middleware\.php|setup_admin_cli\.php|install_contas_cli\.php)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+<FilesMatch "\.(md|sql|log|ini|env|lock|example|bak|old)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+<IfModule mod_autoindex.c>
+  Options -Indexes
+</IfModule>

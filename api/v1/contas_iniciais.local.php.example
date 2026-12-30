@@ -1,0 +1,179 @@
+<?php
+/**
+ * TEMPLATE DE CONTAS ADMINISTRATIVAS INICIAIS (REF.: Cacuaco_Digital_Niveis_e_Credenciais.pdf)
+ *
+ * 1. Copie este ficheiro para: api/v1/contas_iniciais.local.php
+ * 2. Confirme se cada nome, e-mail e função se aplica à instalação Cacuaco ITTTIC.
+ * 3. Preencha 'senha_inicial' (NUNCA versione contas_iniciais.local.php no Git).
+ * 4. Execute via CLI:
+ *      php api/v1/install_contas_cli.php --dry-run
+ *      php api/v1/install_contas_cli.php
+ * 5. Após o provisionamento, remova ou proteja fora da pasta pública.
+ *
+ * Nota: contas de coordenador_instituicao só são criadas quando apontam para uma
+ * instituição real existente em `instituicoes` (instituicao_id ou instituicao_codigo_oficial).
+ * Sem instituição real, o instalador CLI ignora a entrada para preservar a integridade da BD.
+ */
+
+if (PHP_SAPI !== 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && realpath(__FILE__) === realpath((string)$_SERVER['SCRIPT_FILENAME'])) {
+    http_response_code(403);
+    exit('Acesso negado.');
+}
+
+return [
+    [
+        'nome'           => 'Francisco João',
+        'email'          => 'admin.geral@cacuaco.gov.ao',
+        'perfil'         => 'admin_geral',
+        'direcao_codigo' => '',
+        'cargo'          => 'Administrador Geral',
+        'estado'         => 'ativo',
+        'senha_inicial'  => '',
+    ],
+    [
+        'nome'           => 'Bruno João',
+        'email'          => 'admin.adjunto@cacuaco.gov.ao',
+        'perfil'         => 'admin_tecnico',
+        'direcao_codigo' => '',
+        'cargo'          => 'Administrador Técnico',
+        'estado'         => 'ativo',
+        'senha_inicial'  => '',
+    ],
+    [
+        'nome'           => 'Secretaria Geral',
+        'email'          => 'secretariageral@cacuaco.gov.ao',
+        'perfil'         => 'secretaria_geral',
+        'direcao_codigo' => '',
+        'cargo'          => 'Secretaria Geral',
+        'estado'         => 'ativo',
+        'senha_inicial'  => '',
+    ],
+    [
+        'nome'           => 'Helena Carvalho',
+        'email'          => 'gestor.conteudo@cacuaco.gov.ao',
+        'perfil'         => 'admin_plataforma',
+        'direcao_codigo' => '',
+        'cargo'          => 'Administrador da Plataforma',
+        'estado'         => 'ativo',
+        'senha_inicial'  => '',
+    ],
+    [
+        'nome'           => 'Prof. Manuel Kiala',
+        'email'          => 'gestor.educacao@cacuaco.gov.ao',
+        'perfil'         => 'gestor_direcao',
+        'direcao_codigo' => 'educacao',
+        'cargo'          => 'Gestor de Direção — Educação',
+        'estado'         => 'ativo',
+        'senha_inicial'  => '',
+    ],
+    [
+        'nome'           => 'Gestor de Direção',
+        'email'          => 'gestor.direcao@cacuaco.gov.ao',
+        'perfil'         => 'gestor_direcao',
+        'direcao_codigo' => '',
+        'cargo'          => 'Gestor de Direção (pendente de direção)',
+        'estado'         => 'pendente',
+        'senha_inicial'  => '',
+    ],
+    [
+        'nome'           => 'Dra. Isabel Santos',
+        'email'          => 'gestor.saude@cacuaco.gov.ao',
+        'perfil'         => 'gestor_direcao',
+        'direcao_codigo' => 'saude',
+        'cargo'          => 'Gestor de Direção — Saúde',
+        'estado'         => 'ativo',
+        'senha_inicial'  => '',
+    ],
+    [
+        'nome'           => 'Eng. António Mateus',
+        'email'          => 'gestor.transportes@cacuaco.gov.ao',
+        'perfil'         => 'gestor_direcao',
+        'direcao_codigo' => 'transportes',
+        'cargo'          => 'Gestor de Direção — Transportes',
+        'estado'         => 'ativo',
+        'senha_inicial'  => '',
+    ],
+    [
+        'nome'           => 'Dr. Paulo Kassoma',
+        'email'          => 'gestor.promocao@cacuaco.gov.ao',
+        'perfil'         => 'gestor_direcao',
+        'direcao_codigo' => 'promocao',
+        'cargo'          => 'Gestor de Direção — Promoção Económica',
+        'estado'         => 'ativo',
+        'senha_inicial'  => '',
+    ],
+    [
+        'nome'           => 'Comandante José Bernardo',
+        'email'          => 'gestor.fiscalizacao@cacuaco.gov.ao',
+        'perfil'         => 'gestor_direcao',
+        'direcao_codigo' => 'fiscalizacao',
+        'cargo'          => 'Gestor de Direção — Fiscalização',
+        'estado'         => 'ativo',
+        'senha_inicial'  => '',
+    ],
+    [
+        'nome'           => 'Eng. Maria da Graça',
+        'email'          => 'gestor.agricultura@cacuaco.gov.ao',
+        'perfil'         => 'gestor_direcao',
+        'direcao_codigo' => 'agricultura',
+        'cargo'          => 'Gestor de Direção — Agricultura',
+        'estado'         => 'ativo',
+        'senha_inicial'  => '',
+    ],
+    [
+        'nome'           => 'Dra. Rosa Neto',
+        'email'          => 'gestor.social@cacuaco.gov.ao',
+        'perfil'         => 'gestor_direcao',
+        'direcao_codigo' => 'social',
+        'cargo'          => 'Gestor de Direção — Ação Social',
+        'estado'         => 'ativo',
+        'senha_inicial'  => '',
+    ],
+    [
+        'nome'           => 'Eng. Domingos Pascoal',
+        'email'          => 'gestor.obras@cacuaco.gov.ao',
+        'perfil'         => 'gestor_direcao',
+        'direcao_codigo' => 'obras',
+        'cargo'          => 'Gestor de Direção — Infraestruturas e Urbanismo',
+        'estado'         => 'ativo',
+        'senha_inicial'  => '',
+    ],
+    [
+        'nome'           => 'Dra. Filomena Vaz',
+        'email'          => 'gestor.ambiente@cacuaco.gov.ao',
+        'perfil'         => 'gestor_direcao',
+        'direcao_codigo' => 'ambiente',
+        'cargo'          => 'Gestor de Direção — Ambiente',
+        'estado'         => 'ativo',
+        'senha_inicial'  => '',
+    ],
+    [
+        'nome'           => 'Eng. Lucas Baptista',
+        'email'          => 'gestor.energia@cacuaco.gov.ao',
+        'perfil'         => 'gestor_direcao',
+        'direcao_codigo' => 'energia',
+        'cargo'          => 'Gestor de Direção — Energia e Águas',
+        'estado'         => 'ativo',
+        'senha_inicial'  => '',
+    ],
+    [
+        'nome'                       => 'Prof. António Bernardo',
+        'email'                      => 'coordenador.escola4002@cacuaco.gov.ao',
+        'perfil'                     => 'coordenador_instituicao',
+        'direcao_codigo'             => 'educacao',
+        'instituicao_codigo_oficial' => '',
+        'cargo'                      => 'Coordenador de Instituição (definir instituição real antes de executar)',
+        'estado'                     => 'ativo',
+        'senha_inicial'              => '',
+    ],
+    [
+        'nome'                       => 'Dra. Teresa Domingos',
+        'email'                      => 'coordenador.hospital@cacuaco.gov.ao',
+        'perfil'                     => 'coordenador_instituicao',
+        'direcao_codigo'             => 'saude',
+        'instituicao_codigo_oficial' => '',
+        'cargo'                      => 'Coordenador de Instituição (definir instituição real antes de executar)',
+        'estado'                     => 'ativo',
+        'senha_inicial'              => '',
+    ],
+];

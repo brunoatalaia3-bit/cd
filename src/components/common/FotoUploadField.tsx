@@ -9,8 +9,8 @@ import {
   AlertCircle, 
   User
 } from 'lucide-react';
-import { comprimirArquivoParaDataUrl, otimizarDataUrlImagem, uploadImagemOtimizada } from '../../utils/imageOptimizer';
-import { isPhpModuleEnabled } from '../../services/phpApiClient';
+import { uploadImagemOtimizada } from '../../utils/imageOptimizer';
+import { normalizePortalImageUrl } from '../../services/phpContracts';
 import { SafeImage } from './SafeImage';
 
 export interface FotoUploadFieldProps {
@@ -69,18 +69,9 @@ export const FotoUploadField: React.FC<FotoUploadFieldProps> = ({
     try {
       const maxW = isPerfil ? 400 : 850;
       const maxH = isPerfil ? 400 : 550;
-      if (isPhpModuleEnabled('documentos')) {
-        const uploaded = await uploadImagemOtimizada(file, isPerfil ? 'avatar' : 'instituicao', maxW, maxH);
-        onChange(uploaded.url);
-        setInputUrlVal(uploaded.url);
-      } else {
-        const { dataUrl } = await comprimirArquivoParaDataUrl(file, maxW, maxH, isPerfil ? 0.72 : 0.68);
-        const compactUrl = dataUrl.length > 150000
-          ? await otimizarDataUrlImagem(dataUrl, maxW, maxH, 0.55)
-          : dataUrl;
-        onChange(compactUrl);
-        setInputUrlVal(compactUrl);
-      }
+      const uploaded = await uploadImagemOtimizada(file, isPerfil ? 'avatar' : 'instituicao', maxW, maxH);
+      onChange(uploaded.url);
+      setInputUrlVal(uploaded.url);
     } catch (err: any) {
       setErro(err?.message || 'Erro ao processar e comprimir imagem.');
     } finally {
@@ -108,28 +99,17 @@ export const FotoUploadField: React.FC<FotoUploadFieldProps> = ({
   const handleUrlSubmit = async () => {
     const val = inputUrlVal.trim();
     if (!val) return;
-    const isValidUrl =
-      val.startsWith('http://') ||
-      val.startsWith('https://') ||
-      val.startsWith('/') ||
-      val.startsWith('data:image/');
-    if (!isValidUrl) {
-      setErro('Informe uma URL válida (https://..., caminho /... ou carregue o ficheiro).');
+    const normalized = normalizePortalImageUrl(val);
+    if (!normalized) {
+      setErro('Informe um caminho interno válido (ex.: /uploads/... ou /api/v1/documentos/download.php?uuid=...) ou carregue o ficheiro.');
+      return;
+    }
+    if (normalized.startsWith('data:image/')) {
+      setErro('Envie o ficheiro pelo separador "Upload Ficheiro" em vez de Base64.');
       return;
     }
     setErro(null);
-    if (val.startsWith('data:image/') && val.length > 140000) {
-      setIsProcessando(true);
-      try {
-        const optimized = await otimizarDataUrlImagem(val, isPerfil ? 400 : 850, isPerfil ? 400 : 550, 0.65);
-        onChange(optimized);
-        setInputUrlVal(optimized);
-      } finally {
-        setIsProcessando(false);
-      }
-      return;
-    }
-    onChange(val);
+    onChange(normalized);
   };
 
   const displayImage = fotoUrl || '';

@@ -2,14 +2,14 @@
  * CLIENTE HTTP CENTRALIZADO PARA A API REST PHP v1 (MySQL v2)
  * Portal Oficial da Administração Municipal de Cacuaco Digital
  *
- * Centraliza URLs, modo de backend (VITE_DATA_BACKEND), autenticação Bearer,
- * timeouts, tratamento uniforme de erros, uploads e expiração de sessão.
+ * Centraliza URLs, autenticação Bearer, timeouts, proteção CSRF,
+ * tratamento uniforme de erros, uploads e expiração de sessão.
  */
 
 import { obterTokenSessao, limparSessao } from '../utils/session';
 import { resolvePortalAssetUrl } from '../utils/portalPaths';
 
-export type DataBackendMode = 'php' | 'firebase';
+export type DataBackendMode = 'php';
 
 export type PhpModuleName =
   | 'auth'
@@ -27,7 +27,16 @@ export type PhpModuleName =
   | 'documentos'
   | 'transportes'
   | 'agendamentos'
-  | 'auditoria';
+  | 'auditoria'
+  | 'membros'
+  | 'programas'
+  | 'operacoes'
+  | 'avisos'
+  | 'conselhos'
+  | 'indicadores'
+  | 'links_servicos'
+  | 'direcoes'
+  | 'notificacoes';
 
 export interface PhpApiResponse<T = any> {
   success: boolean;
@@ -77,43 +86,26 @@ function readEnv(key: string): string {
 }
 
 /**
- * Resolve o modo ativo de backend de dados:
- * - Defina VITE_DATA_BACKEND=php no .env (produção AngoWeb / staging) para usar exclusivamente PHP/MySQL.
- * - Para ativação progressiva por módulo mantendo o Firebase como padrão, defina VITE_PHP_MODULES=modulo1,modulo2.
+ * Arquitetura oficial e exclusiva: PHP 8.1+ REST API (/api/v1/) + MySQL.
  */
 export function getDataBackendMode(): DataBackendMode {
-  const configured = readEnv('VITE_DATA_BACKEND').toLowerCase();
-  if (configured === 'php') return 'php';
-  if (configured === 'firebase') return 'firebase';
-  return 'firebase';
+  return 'php';
 }
 
 export function isPhpBackendActive(): boolean {
-  return getDataBackendMode() === 'php';
+  return true;
 }
 
-export function parseEnabledPhpModules(rawModules: string, mode: DataBackendMode): Set<string> {
-  if (mode === 'php') {
-    return new Set(['all']);
-  }
-  const clean = (rawModules || '')
-    .split(',')
-    .map((m) => m.trim().toLowerCase())
-    .filter(Boolean);
-  return new Set(clean);
+export function parseEnabledPhpModules(_rawModules = '', _mode: DataBackendMode = 'php'): Set<string> {
+  return new Set(['all']);
 }
 
 export function getEnabledPhpModules(): Set<string> {
-  return parseEnabledPhpModules(readEnv('VITE_PHP_MODULES'), getDataBackendMode());
+  return new Set(['all']);
 }
 
-export function isPhpModuleEnabled(module?: PhpModuleName): boolean {
-  const mode = getDataBackendMode();
-  if (mode === 'php') return true;
-  const enabled = getEnabledPhpModules();
-  if (enabled.has('all') || enabled.has('*')) return true;
-  if (!module) return false;
-  return enabled.has(module.toLowerCase());
+export function isPhpModuleEnabled(_module?: PhpModuleName): boolean {
+  return true;
 }
 
 export function getPhpApiBaseUrl(): string {

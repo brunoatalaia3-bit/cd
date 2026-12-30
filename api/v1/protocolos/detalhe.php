@@ -36,7 +36,7 @@ try {
         $stmt = $db->prepare("{$baseSelect} WHERE p.id = :id AND p.eliminado_em IS NULL LIMIT 1");
         $stmt->execute([':id' => $id]);
     } else {
-        $stmt = $db->prepare("{$baseSelect} WHERE p.numero_protocolo = :num AND p.eliminado_em IS NULL LIMIT 1");
+        $stmt = $db->prepare("{$baseSelect} WHERE UPPER(TRIM(p.numero_protocolo)) = UPPER(TRIM(:num)) AND p.eliminado_em IS NULL LIMIT 1");
         $stmt->execute([':num' => $numero]);
     }
     $prot = $stmt->fetch();

@@ -76,21 +76,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
         const entryId = 'file-' + Date.now() + '-' + Math.floor(Math.random() * 10000);
         const tamanhoFormatado = formatFileSize(file.size);
 
-        try {
-          const { salvarAnexoNoStorage } = await import('../../utils/attachmentStorage');
-          await salvarAnexoNoStorage({
-            id: entryId,
-            nome: file.name,
-            tamanho: tamanhoFormatado,
-            tamanhoBytes: file.size,
-            tipoMime: isPdf ? 'application/pdf' : file.type || 'image/jpeg',
-            dataUrl,
-            dataUpload: new Date().toLocaleDateString('pt-PT') + ' ' + new Date().toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' }),
-            origem: moduloOrigem
-          });
-        } catch (e) {
-          console.warn('Aviso ao armazenar anexo secundário:', e);
-        }
+        // Anexo mantido apenas em memória/upload direto para o servidor PHP
 
         const mockEntry: UploadedFileMock = {
           id: entryId,

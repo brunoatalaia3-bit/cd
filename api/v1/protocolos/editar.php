@@ -71,6 +71,11 @@ try {
     $nota = trim((string)($input['nota'] ?? ''));
     $visivelCidadao = !empty($input['visivel_cidadao']) ? 1 : 0;
 
+    $direcaoMudou = ($novaDirecaoId !== ($prot['direcao_atual_id'] !== null ? (int)$prot['direcao_atual_id'] : null));
+    if ($direcaoMudou) {
+        requirePermission($user, 'protocolos', 'despachar');
+    }
+
     if ($novoEstado !== $estadoAtual) {
         $validNext = $allowedTransitions[$estadoAtual] ?? [];
         if (!in_array($novoEstado, $validNext, true)) {

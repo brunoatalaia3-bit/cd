@@ -47,6 +47,46 @@ try {
     $countStmt->execute($params);
     $total = (int)$countStmt->fetchColumn();
 
+    $useLeituras = tableExistsSafe($db, 'comunicado_leituras');
+    $estadoExpr = $useLeituras
+        ? "COALESCE(
+            (SELECT cl.estado_leitura FROM comunicado_leituras cl WHERE cl.comunicado_id = c.id AND cl.utilizador_id = :me_cl_uid LIMIT 1),
+            (
+                SELECT cd_self2.estado_leitura
+                FROM comunicado_destinatarios cd_self2
+                WHERE cd_self2.comunicado_id = c.id AND (
+                    cd_self2.utilizador_id = :me_uid2
+                    OR (cd_self2.instituicao_id = :me_inst2 AND :me_inst_chk2 > 0)
+                    OR (cd_self2.direcao_id = :me_dir2 AND :me_dir_chk2 > 0)
+                    OR cd_self2.tipo_destino = 'todos'
+                )
+                ORDER BY CASE
+                    WHEN cd_self2.utilizador_id = :me_uid_ord2 THEN 1
+                    WHEN cd_self2.instituicao_id = :me_inst_ord2 AND :me_inst_ord_chk2 > 0 THEN 2
+                    WHEN cd_self2.direcao_id = :me_dir_ord2 AND :me_dir_ord_chk2 > 0 THEN 3
+                    ELSE 4
+                END, cd_self2.id ASC
+                LIMIT 1
+            )
+        )"
+        : "(
+            SELECT cd_self2.estado_leitura
+            FROM comunicado_destinatarios cd_self2
+            WHERE cd_self2.comunicado_id = c.id AND (
+                cd_self2.utilizador_id = :me_uid2
+                OR (cd_self2.instituicao_id = :me_inst2 AND :me_inst_chk2 > 0)
+                OR (cd_self2.direcao_id = :me_dir2 AND :me_dir_chk2 > 0)
+                OR cd_self2.tipo_destino = 'todos'
+            )
+            ORDER BY CASE
+                WHEN cd_self2.utilizador_id = :me_uid_ord2 THEN 1
+                WHEN cd_self2.instituicao_id = :me_inst_ord2 AND :me_inst_ord_chk2 > 0 THEN 2
+                WHEN cd_self2.direcao_id = :me_dir_ord2 AND :me_dir_ord_chk2 > 0 THEN 3
+                ELSE 4
+            END, cd_self2.id ASC
+            LIMIT 1
+        )";
+
     $sql = "SELECT
                 c.id, c.assunto, c.mensagem, c.canal, c.tipo_comunicado,
                 c.prioridade, c.estado, c.remetente_utilizador_id,
@@ -70,23 +110,7 @@ try {
                     END, cd_self.id ASC
                     LIMIT 1
                 ) AS meu_destinatario_id,
-                (
-                    SELECT cd_self2.estado_leitura
-                    FROM comunicado_destinatarios cd_self2
-                    WHERE cd_self2.comunicado_id = c.id AND (
-                        cd_self2.utilizador_id = :me_uid2
-                        OR (cd_self2.instituicao_id = :me_inst2 AND :me_inst_chk2 > 0)
-                        OR (cd_self2.direcao_id = :me_dir2 AND :me_dir_chk2 > 0)
-                        OR cd_self2.tipo_destino = 'todos'
-                    )
-                    ORDER BY CASE
-                        WHEN cd_self2.utilizador_id = :me_uid_ord2 THEN 1
-                        WHEN cd_self2.instituicao_id = :me_inst_ord2 AND :me_inst_ord_chk2 > 0 THEN 2
-                        WHEN cd_self2.direcao_id = :me_dir_ord2 AND :me_dir_ord_chk2 > 0 THEN 3
-                        ELSE 4
-                    END, cd_self2.id ASC
-                    LIMIT 1
-                ) AS meu_estado_leitura
+                {$estadoExpr} AS meu_estado_leitura
             FROM comunicados c
             LEFT JOIN utilizadores u ON u.id = c.remetente_utilizador_id
             WHERE {$whereSql}
@@ -116,6 +140,9 @@ try {
         ':me_dir_ord2' => $dirId,
         ':me_dir_ord_chk2' => $dirId,
     ]);
+    if ($useLeituras) {
+        $allParams[':me_cl_uid'] = $user['id'];
+    }
     foreach ($allParams as $k => $v) {
         $stmt->bindValue($k, $v);
     }

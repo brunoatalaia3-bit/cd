@@ -16,6 +16,9 @@ $novaSenha  = (string)($input['nova_senha'] ?? $input['newPassword'] ?? '');
 if ($senhaAtual === '' || strlen($novaSenha) < 8) {
     sendJsonResponse(false, 'Forneça a palavra-passe atual e uma nova com pelo menos 8 caracteres.', null, 400);
 }
+if ($novaSenha === $senhaAtual) {
+    sendJsonResponse(false, 'A nova palavra-passe deve ser diferente da palavra-passe atual.', null, 422);
+}
 
 try {
     $db = getDatabaseConnection();

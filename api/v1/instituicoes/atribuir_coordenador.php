@@ -53,10 +53,23 @@ try {
     $prevStmt->execute([':inst' => $instituicaoId]);
     $prevUserId = $prevStmt->fetchColumn();
 
+    $oldInstStmt = $db->prepare('SELECT instituicao_id FROM utilizadores WHERE id = :uid LIMIT 1');
+    $oldInstStmt->execute([':uid' => $utilizadorId]);
+    $oldTargetInstId = $oldInstStmt->fetchColumn();
+
     $del = $db->prepare('DELETE FROM instituicao_coordenador_ativo WHERE instituicao_id = :inst OR utilizador_id = :uid');
     $del->execute([':inst' => $instituicaoId, ':uid' => $utilizadorId]);
 
     $agora = utcNow();
+
+    if ($prevUserId !== false && (int)$prevUserId !== $utilizadorId) {
+        $prevUid = (int)$prevUserId;
+        $clrPrev = $db->prepare("UPDATE utilizadores SET estado = 'inativo', instituicao_id = NULL, atualizado_por_id = :actor, atualizado_em = :agora WHERE id = :prev_uid");
+        $clrPrev->execute([':actor' => $actor['id'], ':agora' => $agora, ':prev_uid' => $prevUid]);
+        revokeAllUserSessions($db, $prevUid);
+        logAudit($db, $actor['id'], 'COORDENADOR_SUBSTITUIDO', 'utilizadores', 'utilizadores', $prevUid, "Conta desativada e desvinculada da instituição {$inst['nome']} após substituição por ID {$utilizadorId}.");
+    }
+
     $ins = $db->prepare(
         'INSERT INTO instituicao_coordenador_ativo (instituicao_id, utilizador_id, atribuido_por_id, atribuido_em)
          VALUES (:inst, :uid, :actor, :agora)'
@@ -68,13 +81,18 @@ try {
         ':agora' => $agora,
     ]);
 
-    $syncUsr = $db->prepare('UPDATE utilizadores SET instituicao_id = :inst, direcao_id = :dir, atualizado_em = :agora WHERE id = :uid');
+    $syncUsr = $db->prepare("UPDATE utilizadores SET ambito = 'instituicao', instituicao_id = :inst, direcao_id = :dir, atualizado_por_id = :actor, atualizado_em = :agora WHERE id = :uid");
     $syncUsr->execute([
         ':inst'  => $instituicaoId,
         ':dir'   => (int)$inst['direcao_id'],
+        ':actor' => $actor['id'],
         ':agora' => $agora,
         ':uid'   => $utilizadorId,
     ]);
+
+    if ($oldTargetInstId !== false && (int)$oldTargetInstId !== $instituicaoId) {
+        revokeAllUserSessions($db, $utilizadorId);
+    }
 
     logAudit(
         $db,

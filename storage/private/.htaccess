@@ -1,0 +1,14 @@
+# Bloqueia completamente todo acesso HTTP direto aos ficheiros privados
+# (Apache 2.2 e 2.4) — não afeta leituras/escritas internas feitas pelo PHP.
+
+<IfModule mod_autoindex.c>
+  Options -Indexes
+</IfModule>
+
+<IfModule mod_authz_core.c>
+  Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+  Order allow,deny
+  Deny from all
+</IfModule>

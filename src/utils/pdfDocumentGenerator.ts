@@ -268,7 +268,7 @@ function escapeHtml(value: string): string {
 export function gerarHtmlDocumentoOficial(dados: PdfDocumentOptions): string {
   const tema = resolverTemaCanalPdf(dados);
   const insignia = obterInsigniaAngolaDataUrl(220);
-  const numProt = dados.numeroProtocolo || 'PROT-2026-000000';
+  const numProt = dados.numeroProtocolo || '—';
   const dataSub = dados.dataSubmissao || new Date().toLocaleDateString('pt-PT');
   const descricao = extrairDescricaoLimpa(dados);
   const assuntoLimpo = limparPrefixoAssunto(dados.assunto) || 'Pedido Municipal';
@@ -461,7 +461,7 @@ export function gerarPdfOficialProtocolo(dados: PdfDocumentOptions): jsPDF {
   });
 
   const tema = resolverTemaCanalPdf(dados);
-  const numProt = dados.numeroProtocolo || 'PROT-2026-000000';
+  const numProt = dados.numeroProtocolo || '—';
   const dataSub = dados.dataSubmissao || new Date().toLocaleDateString('pt-PT');
 
   doc.setProperties({
@@ -1072,7 +1072,7 @@ export function converterEntidadeParaPdfOptions(
     numeroProtocolo: entidade.nifOuAlvara || entidade.id,
     cidadaoNome: entidade.director?.nome || entidade.responsavelNome || 'Responsável da Instituição',
     cidadaoBi: entidade.nifOuAlvara,
-    cidadaoTelefone: entidade.telefone || '+244 923 000 000',
+    cidadaoTelefone: entidade.telefone || '',
     cidadaoEmail: entidade.email,
     distrito: entidade.distrito,
     bairro: entidade.bairro,
@@ -1136,7 +1136,7 @@ export function converterComunicadoParaPdfOptions(
     canalOrigem,
     numeroProtocolo: c.protocoloOriginal || c.protocolo || c.numeroOficio || c.id,
     cidadaoNome: c.cidadaoNome || c.remetenteNome || 'Instituição / Remetente',
-    cidadaoTelefone: c.cidadaoTelefone || c.remetenteTelefone || '+244 923 000 000',
+    cidadaoTelefone: c.cidadaoTelefone || c.remetenteTelefone || '',
     cidadaoEmail: c.remetenteEmail,
     distrito: 'Cacuaco',
     bairro: c.cidadaoBairro || 'Vila Sede',

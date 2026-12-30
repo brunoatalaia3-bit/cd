@@ -40,9 +40,6 @@
   # Não interceptar requisições para ficheiros de uploads
   RewriteRule ^uploads(/|$) - [L]
 
-  # Não interceptar a pasta backend (caso mantida no servidor)
-  RewriteRule ^backend(/|$) - [L]
-
   # Se o ficheiro físico ou diretório existir (ex: assets/*, favicon.svg, dist/*), serve diretamente
   RewriteCond %{REQUEST_FILENAME} -f [OR]
   RewriteCond %{REQUEST_FILENAME} -d
@@ -56,9 +53,18 @@
   RewriteRule ^ index.html [L]
 </IfModule>
 
-# 4. Bloquear acesso HTTP direto a ficheiros sensíveis (.env, .git, .sql, config.local.php)
+# 4. Bloquear acesso HTTP direto a ficheiros sensíveis (.env, .git, .sql, config.local.php, contas_iniciais.local.php, CLI)
 # Sintaxe segura compatível com Apache 2.2 e 2.4 sem causar Erro 500
-<FilesMatch "(^\.|^config\.local\.php$)">
+<IfModule mod_autoindex.c>
+  Options -Indexes
+</IfModule>
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
+
+<FilesMatch "(^\.|^(config|config\.local|contas_iniciais\.local)\.php(\.example)?$|^setup_admin_cli\.php$|^install_contas_cli\.php$)">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>
@@ -68,7 +74,7 @@
   </IfModule>
 </FilesMatch>
 
-<FilesMatch "\.(sql|log|ini|env|lock)$">
+<FilesMatch "\.(sql|log|ini|env|lock|example|bak|old)$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>
@@ -77,4 +83,12 @@
     Deny from all
   </IfModule>
 </FilesMatch>
+
+# 5. HTTPS em produção na AngoWeb (descomente quando o certificado SSL estiver ativo no domínio)
+# <IfModule mod_rewrite.c>
+#   RewriteCond %{HTTPS} off
+#   RewriteCond %{HTTP:X-Forwarded-Proto} !https
+#   RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+# </IfModule>
+
 

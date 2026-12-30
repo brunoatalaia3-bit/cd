@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   Building2, GraduationCap, HeartPulse, FileText, 
-  MapPin, ChevronRight, Activity, Layers, ArrowUpRight
+  MapPin, ChevronRight, ArrowUpRight
 } from 'lucide-react';
 import { getStoredProtocols, getStoredSchools, getStoredHealthFacilities, getStoredComunicadosInstitucionais } from '../../data/municipalStore';
+import { apiGetEstatisticas } from '../../services/apiConfig';
 
 interface AdminExecutiveOverviewProps {
   onNavigateToTab?: (tab: string, subTab?: string) => void;
@@ -18,9 +19,34 @@ export const AdminExecutiveOverview: React.FC<AdminExecutiveOverviewProps> = ({
   const healthList = getStoredHealthFacilities();
   const comunicados = getStoredComunicadosInstitucionais();
 
-  const totalSchools = schools.length > 0 ? schools.length : 45;
-  const totalHealth = healthList.length > 0 ? healthList.length : 18;
-  const totalDocs = comunicados.length + protocols.length;
+  const [remoteStats, setRemoteStats] = useState<{
+    totalDirecoes: number;
+    totalSchools: number;
+    totalHealth: number;
+    totalDocs: number;
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    apiGetEstatisticas()
+      .then((res) => {
+        if (!active || !res?.sucesso || !res?.estatisticas) return;
+        const s = res.estatisticas;
+        setRemoteStats({
+          totalDirecoes: Number(s.total_direcoes ?? 0),
+          totalSchools: Number(s.total_escolas ?? 0),
+          totalHealth: Number(s.total_saude ?? 0),
+          totalDocs: Number(s.total_documentos ?? 0) + Number(s.total_protocolos ?? 0)
+        });
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  const totalDirecoes = remoteStats?.totalDirecoes ?? 0;
+  const totalSchools = remoteStats?.totalSchools ?? schools.length;
+  const totalHealth = remoteStats?.totalHealth ?? healthList.length;
+  const totalDocs = remoteStats?.totalDocs ?? (comunicados.length + protocols.length);
 
   return (
     <div className="space-y-5 animate-in fade-in duration-150">
@@ -60,7 +86,7 @@ export const AdminExecutiveOverview: React.FC<AdminExecutiveOverviewProps> = ({
             <span className="text-[11px] font-bold text-slate-500 uppercase">Direções</span>
             <Building2 className="w-4 h-4 text-[#1054A3]" />
           </div>
-          <p className="text-2xl font-black text-slate-900">10</p>
+          <p className="text-2xl font-black text-slate-900">{totalDirecoes}</p>
           <p className="text-[11px] text-slate-500 mt-0.5">Órgãos de Gestão Municipal</p>
         </div>
 
@@ -87,7 +113,7 @@ export const AdminExecutiveOverview: React.FC<AdminExecutiveOverviewProps> = ({
             <span className="text-[11px] font-bold text-slate-500 uppercase">Documentos & Atos</span>
             <FileText className="w-4 h-4 text-[#1054A3]" />
           </div>
-          <p className="text-2xl font-black text-slate-900">{totalDocs || 42}</p>
+          <p className="text-2xl font-black text-slate-900">{totalDocs}</p>
           <p className="text-[11px] text-slate-500 mt-0.5">Relatórios & Processos</p>
         </div>
       </div>
@@ -112,7 +138,7 @@ export const AdminExecutiveOverview: React.FC<AdminExecutiveOverviewProps> = ({
               Direções Municipais & Unidades
             </h2>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Consulte as 10 Direções organizadas por âmbito setorial. Aceda a cada Direção para visualizar titulares, escolas, hospitais, rotas e projetos sem barreiras.
+              Consulte as Direções municipais ({totalDirecoes}) organizadas por âmbito setorial. Aceda a cada Direção para visualizar titulares, escolas, hospitais, rotas e projetos.
             </p>
           </div>
 

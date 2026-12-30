@@ -9,8 +9,6 @@ require_once __DIR__ . '/../auth_middleware.php';
 
 requireHttpMethod(['POST', 'PUT']);
 $user = authenticateRequest(true);
-requirePermission($user, 'configuracoes', 'administrar');
-
 $input = getJsonInput();
 $grupo = trim((string)($input['grupo'] ?? ''));
 $chave = trim((string)($input['chave'] ?? ''));
@@ -25,6 +23,11 @@ if ($chave === '' || !preg_match('/^[a-z0-9_.-]{1,80}$/i', $chave)) {
     sendJsonResponse(false, 'Chave inválida (use letras, números, _, . ou -, máx. 80 caracteres).', null, 422);
 }
 
+$podeGravarPortal = $grupo === 'portal' && hasPermission($user, 'configuracoes', 'editar');
+if (!$podeGravarPortal && !hasPermission($user, 'configuracoes', 'administrar')) {
+    sendJsonResponse(false, 'Sem permissão para guardar esta configuração.', null, 403);
+}
+
 $allowedTypes = ['texto', 'texto_longo', 'numero', 'booleano', 'url', 'email'];
 if (!in_array($tipoValor, $allowedTypes, true)) {
     sendJsonResponse(false, 'tipo_valor inválido.', null, 422);
@@ -36,6 +39,10 @@ if ($valorRaw !== null) {
         $valor = $valorRaw ? '1' : '0';
     } else {
         $valor = trim((string)$valorRaw);
+    }
+
+    if (strlen($valor) > 64000) {
+        sendJsonResponse(false, 'O conteúdo excede o tamanho máximo suportado (64 KB). Remova textos excessivos ou imagens embutidas.', null, 422);
     }
 
     if ($valor !== '') {

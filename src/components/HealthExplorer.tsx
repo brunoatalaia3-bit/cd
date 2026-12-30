@@ -26,9 +26,8 @@ import {
   FileDown,
   Star
 } from 'lucide-react';
-import { addProtocolo, CitizenProtocol, getStoredHealthFacilities, saveHealthFacilities, HealthFacility, sincronizarInstituicoesComFirestore, normalizeHealthFacility } from '../data/municipalStore';
+import { addProtocolo, CitizenProtocol, getStoredHealthFacilities, saveHealthFacilities, HealthFacility, sincronizarInstituicoesComMySQL, normalizeHealthFacility } from '../data/municipalStore';
 import { descarregarPdfSeguro, descarregarSomenteFichaOficial, converterProtocoloParaPdfOptions } from '../utils/pdfDocumentGenerator';
-import { fsSubscreverInstituicoes } from '../services/firestoreService';
 import { FotoUploadField } from './common/FotoUploadField';
 import { scrollToInvalidFormField } from '../utils/formValidation';
 import { otimizarDataUrlImagem } from '../utils/imageOptimizer';
@@ -38,224 +37,7 @@ import { usePagination } from '../hooks/usePagination';
 import { PaginationControls } from './common/PaginationControls';
 import { resolvePortalAssetUrl } from '../utils/portalPaths';
 
-const INITIAL_FACILITIES: HealthFacility[] = [
-  {
-    id: 'health-municipal',
-    name: 'Hospital Municipal de Cacuaco',
-    type: 'publica',
-    category: 'Hospital Geral / Municipal',
-    rating: 3.7,
-    statusText: 'Aberto 24 Horas',
-    location: {
-      district: 'Sede',
-      neighborhood: 'Vila Sede',
-      street: 'Estrada de Cacuaco'
-    },
-    doctors: [
-      { role: 'Corpo Médico Residente', count: 25 },
-      { role: 'Enfermeiros Licenciados', count: 80 },
-      { role: 'Técnicos de Diagnóstico', count: 18 }
-    ],
-    services: [
-      'Serviço de Urgências 24h',
-      'Pediatria e Nutrição Especializada',
-      'Maternidade e Partos Urgentes',
-      'Consultas de Medicina Geral',
-      'Serviço de Imagiologia (Raio-X e Ecografia)',
-      'Laboratório de Análises Clínicas Geral'
-    ],
-    infrastructures: [
-      'Banco de Urgência Adulto e Infantil',
-      'Bloco Operatório Funcional',
-      'Sala de Partos Climatizada',
-      'Farmácia Hospitalar Pública',
-      'Gerador de Emergência Industrial'
-    ],
-    statistics: {
-      bedsCount: 150,
-      dailyConsultations: 300,
-      doctorsCount: 25,
-      nursesCount: 80
-    },
-    contacts: {
-      phone: '+244 923 707 101',
-      email: 'hm.cacuaco@minsa.gov.ao',
-      hours: 'Atendimento Permanente (24 Horas / 7 Dias)'
-    }
-  },
-  {
-    id: 'health-funda',
-    name: 'Centro de Saúde de Referência dos Mulenvos',
-    type: 'publica',
-    category: 'Centro de Saúde de Referência',
-    rating: 4.2,
-    statusText: 'Urgências 24h (Seg. a Sáb.)',
-    location: {
-      district: 'Mulenvos',
-      neighborhood: 'Bairro dos Mulenvos Centro',
-      street: 'Estrada Principal dos Mulenvos, Cacuaco'
-    },
-    doctors: [
-      { role: 'Corpo de Especialistas', count: 12 },
-      { role: 'Equipa de Enfermagem Geral', count: 35 },
-      { role: 'Corpo Técnico Auxiliar', count: 15 }
-    ],
-    services: [
-      'Banco de Urgências de Proximidade',
-      'Medicina Geral e Enfermagem',
-      'Consultas de Maternidade e Planeamento Familiar',
-      'Pediatria e Vacinação Infantil',
-      'Apoio ao Diagnóstico e Malária'
-    ],
-    infrastructures: [
-      'Enfermarias Climatizadas Básicas',
-      'Sala de Partos Equipada',
-      'Laboratório Clínico de Proximidade'
-    ],
-    statistics: {
-      bedsCount: 45,
-      dailyConsultations: 120,
-      doctorsCount: 12,
-      nursesCount: 35
-    },
-    contacts: {
-      phone: '+244 932 808 202',
-      email: 'csaude.funda@minsa.gov.ao',
-      hours: 'Banco de Urgência 24h | Consultas Externas Seg. a Sáb. 08:00 - 15:00'
-    }
-  },
-  {
-    id: 'health-kifangondo',
-    name: 'Hospital Geral do Kifangondo',
-    type: 'publica',
-    category: 'Hospital de Apoio Municipal',
-    rating: 5.0,
-    statusText: 'Aberto Diariamente',
-    location: {
-      district: 'Sede',
-      neighborhood: 'Kifangondo',
-      street: 'Próximo ao Desvio de Kifangondo, Zona Norte'
-    },
-    doctors: [
-      { role: 'Médicos Clínicos Gerais', count: 12 },
-      { role: 'Enfermeiros de Turno', count: 35 },
-      { role: 'Técnicos de Medicina', count: 10 }
-    ],
-    services: [
-      'Medicina Geral e Preventiva',
-      'Programa Alargado de Vacinação (PAV)',
-      'Consultas de Pré-Natal e Saúde Materno-Infantil',
-      'Urgência Médica de Baixa Complexidade',
-      'Distribuição de Medicamentos Essenciais',
-      'Aconselhamento e Testagem de Saúde'
-    ],
-    infrastructures: [
-      'Gabinete de Consulta Médica',
-      'Sala de Vacinação Equipada',
-      'Enfermarias de Observação Temporária',
-      'Farmácia de Apoio do Posto',
-      'Depósito de Água Potável e Logística'
-    ],
-    statistics: {
-      bedsCount: 60,
-      dailyConsultations: 120,
-      doctorsCount: 12,
-      nursesCount: 35
-    },
-    contacts: {
-      phone: '+244 911 445 103',
-      email: 'h.kifangondo@minsa.gov.ao',
-      hours: 'Segunda a Domingo, das 08:00 às 18:00 (Urgências sob Escala)'
-    }
-  },
-  {
-    id: 'health-cse',
-    name: 'Centro Médico Cacuaco - CSE',
-    type: 'privada',
-    category: 'Centro de Saúde de Especialidades',
-    rating: 4.7,
-    statusText: 'Aberto 24 Horas',
-    location: {
-      district: 'Sede',
-      neighborhood: 'Vila Sede Centro',
-      street: 'Rua das Mangueiras'
-    },
-    doctors: [
-      { role: 'Médicos de Especialidades', count: 15 },
-      { role: 'Enfermeiros Assistentes', count: 25 },
-      { role: 'Analistas e Técnicos', count: 12 }
-    ],
-    services: [
-      'Cuidados Clínicos Imediatos 24h',
-      'Consultas de Especialidade Agendadas',
-      'Exames Laboratoriais de Sangue e Fluidos',
-      'Ecografias Gerais, Obstétricas e Doppler',
-      'Eletrocardiogramas (ECG)',
-      'Fisioterapia e Recuperação Básica'
-    ],
-    infrastructures: [
-      'Consultórios Médicos Modernos',
-      'Sala de Observação e Reidratação Climatizada',
-      'Laboratório de Análises Equipado com Tecnologia de Ponta',
-      'Gabinete de Ecografia e Exames',
-      'Recepção Confortável com Atendimento Digitalizado'
-    ],
-    statistics: {
-      bedsCount: 20,
-      dailyConsultations: 180,
-      doctorsCount: 15,
-      nursesCount: 25
-    },
-    contacts: {
-      phone: '+244 945 001 002',
-      email: 'contacto@csemédico.co.ao',
-      hours: 'Funcionamento Permanente (24h/24h), inclusive Feriados e Domingos'
-    }
-  },
-  {
-    id: 'health-cacuaco-geral',
-    name: 'Hospital de Cacuaco',
-    type: 'publica',
-    category: 'Unidade de Saúde Geral',
-    rating: 5.0,
-    statusText: 'Aberto Diariamente',
-    location: {
-      district: 'Sede',
-      neighborhood: 'Cacuaco Centro',
-      street: 'Zona Urbana Costeira'
-    },
-    doctors: [
-      { role: 'Médicos Gerais e Estagiários', count: 8 },
-      { role: 'Auxiliares de Enfermagem', count: 18 },
-      { role: 'Agentes de Saúde Pública', count: 6 }
-    ],
-    services: [
-      'Atendimento Geral e Triagem Primária',
-      'Vacinação Infantil e Cuidados de Saúde Primários',
-      'Acompanhamento Nutricional Comunitário',
-      'Consultas de Planeamento Familiar',
-      'Tratamento de Enfermagem de Rotina',
-      'Sessões de Educação para a Saúde e Higiene'
-    ],
-    infrastructures: [
-      'Salas de Consulta de Rotina',
-      'Posto de Pensos e Tratamento Rápido',
-      'Sala de Reuniões e Formação Comunitária',
-      'Farmácia de Distribuição de Apoio'
-    ],
-    statistics: {
-      bedsCount: 30,
-      dailyConsultations: 80,
-      doctorsCount: 8,
-      nursesCount: 18
-    },
-    contacts: {
-      phone: '+244 923 111 222',
-      email: 'hosp.cacuaco@provincialuanda.ao',
-      hours: 'Segunda a Sexta-feira, das 08:00 às 16:30'
-    }
-  }
-];
+const INITIAL_FACILITIES: HealthFacility[] = [];
 
 interface HealthExplorerProps {
   userRole?: string;
@@ -408,21 +190,7 @@ export const HealthExplorer: React.FC<HealthExplorerProps> = ({
         dataUrl
       });
 
-      try {
-        const { salvarAnexoNoStorage } = await import('../utils/attachmentStorage');
-        await salvarAnexoNoStorage({
-          id: anexoId,
-          nome: file.name,
-          tamanho: tamanhoFormatado,
-          tamanhoBytes: file.size,
-          tipoMime: 'application/pdf',
-          dataUrl,
-          dataUpload: new Date().toLocaleDateString('pt-PT'),
-          origem: 'saude_explorer'
-        });
-      } catch (errStorage) {
-        console.warn('Aviso ao armazenar anexo de saúde:', errStorage);
-      }
+      // Anexo mantido apenas em memória/upload direto para o servidor PHP
     }
 
     if (novosAnexos.length > 0) {
@@ -557,18 +325,18 @@ export const HealthExplorer: React.FC<HealthExplorerProps> = ({
           { role: 'Equipa de Enfermagem', count: Number(newNursesCount) || 10 },
           { role: 'Técnicos Auxiliares', count: 4 }
         ],
-        services: newServices ? newServices.split(',').map(s => s.trim()) : ['Consultas de Clínica Geral', 'Atendimento de Enfermagem', 'Urgências'],
-        infrastructures: newInfrastructures ? newInfrastructures.split(',').map(i => i.trim()) : ['Gabinete de Consulta', 'Sala de Observação', 'Posto de Enfermagem'],
+        services: newServices ? newServices.split(',').map(s => s.trim()) : [],
+        infrastructures: newInfrastructures ? newInfrastructures.split(',').map(i => i.trim()) : [],
         statistics: {
-          bedsCount: Number(newBedsCount) || 25,
-          dailyConsultations: Number(newDailyConsultations) || 80,
-          doctorsCount: Number(newDoctorsCount) || 6,
-          nursesCount: Number(newNursesCount) || 15
+          bedsCount: Number(newBedsCount) || 0,
+          dailyConsultations: Number(newDailyConsultations) || 0,
+          doctorsCount: Number(newDoctorsCount) || 0,
+          nursesCount: Number(newNursesCount) || 0
         },
         contacts: {
-          phone: newPhone || promotorTelefone || '+244 923 000 000',
-          email: newEmail || promotorEmail || 'saude.unidade@cacuaco.gov.ao',
-          hours: newHours || 'Segunda a Sábado 08:00 - 20:00'
+          phone: newPhone || promotorTelefone || '',
+          email: newEmail || promotorEmail || '',
+          hours: newHours || ''
         }
       };
 
@@ -675,7 +443,51 @@ export const HealthExplorer: React.FC<HealthExplorerProps> = ({
 
   // Se for Gestor de Instituição Hospitalar (Nível 4), apresenta a Visão Consolidada Direta da sua Unidade
   if (isGestorInstituicao) {
-    const minhaUnidade = filteredFacilities[0] || facilities.find(f => f.id === 'health-municipal') || facilities[0];
+    const minhaUnidade = filteredFacilities[0] || facilities[0];
+
+    if (!minhaUnidade) {
+      return (
+        <div className="space-y-6 animate-in fade-in duration-200">
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs text-center space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto">
+              <HeartPulse className="w-6 h-6" />
+            </div>
+            <div className="space-y-1 max-w-lg mx-auto">
+              <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
+                {userInstituicaoDesignada || 'Nenhuma Unidade de Saúde Atribuída'}
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
+                Ainda não existe nenhuma unidade sanitária carregada ou vinculada a esta conta na base de dados.
+                Os indicadores, serviços clínicos e contactos aparecerão aqui assim que a unidade for registada e associada ao seu perfil.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div className="bg-white border border-[#DEE2E6] rounded-xl p-4">
+              <span className="text-[10px] font-bold text-[#777777] uppercase tracking-wider">Camas Hospitalares</span>
+              <p className="text-2xl font-black text-[#1a1a1a] tracking-tight tabular-nums mt-1">0</p>
+              <p className="text-[11px] text-[#777777] mt-0.5 font-medium">Sem registos</p>
+            </div>
+            <div className="bg-white border border-[#DEE2E6] rounded-xl p-4">
+              <span className="text-[10px] font-bold text-[#777777] uppercase tracking-wider">Consultas / Dia</span>
+              <p className="text-2xl font-black text-[#1a1a1a] tracking-tight tabular-nums mt-1">0</p>
+              <p className="text-[11px] text-[#777777] mt-0.5 font-medium">Sem registos</p>
+            </div>
+            <div className="bg-white border border-[#DEE2E6] rounded-xl p-4">
+              <span className="text-[10px] font-bold text-[#777777] uppercase tracking-wider">Corpo Clínico (Médicos)</span>
+              <p className="text-2xl font-black text-[#1a1a1a] tracking-tight tabular-nums mt-1">0</p>
+              <p className="text-[11px] text-[#777777] mt-0.5 font-medium">Sem registos</p>
+            </div>
+            <div className="bg-white border border-[#DEE2E6] rounded-xl p-4">
+              <span className="text-[10px] font-bold text-[#777777] uppercase tracking-wider">Equipa de Enfermagem</span>
+              <p className="text-2xl font-black text-[#1a1a1a] tracking-tight tabular-nums mt-1">0</p>
+              <p className="text-[11px] text-[#777777] mt-0.5 font-medium">Sem registos</p>
+            </div>
+          </div>
+        </div>
+      );
+    }
 
     return (
       <div className="space-y-6 animate-in fade-in duration-200">
@@ -685,20 +497,23 @@ export const HealthExplorer: React.FC<HealthExplorerProps> = ({
             <div className="space-y-1">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
-                  {minhaUnidade.type ? minhaUnidade.type.toUpperCase() : 'PÚBLICA (MINSA)'} • {minhaUnidade.category.toUpperCase()}
+                  {minhaUnidade.type ? minhaUnidade.type.toUpperCase() : 'UNIDADE'} • {(minhaUnidade.category || 'SAÚDE').toUpperCase()}
                 </span>
-                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200 flex items-center gap-1">
-                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                  <span>{minhaUnidade.statusText || 'Em Funcionamento Permanente 24h'}</span>
-                </span>
+                {minhaUnidade.statusText && (
+                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200 flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                    <span>{minhaUnidade.statusText}</span>
+                  </span>
+                )}
               </div>
               <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-                {minhaUnidade.name || userInstituicaoDesignada || 'Hospital Municipal de Cacuaco'}
+                {minhaUnidade.name || userInstituicaoDesignada || 'Unidade de Saúde'}
               </h2>
               <p className="text-xs text-slate-500 flex items-center gap-1.5 pt-0.5">
                 <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 <span>
-                  {minhaUnidade.location.district} — Bairro {minhaUnidade.location.neighborhood} ({minhaUnidade.location.street})
+                  {[minhaUnidade.location.district, minhaUnidade.location.neighborhood ? `Bairro ${minhaUnidade.location.neighborhood}` : ''].filter(Boolean).join(' — ')}
+                  {minhaUnidade.location.street ? ` (${minhaUnidade.location.street})` : ''}
                 </span>
               </p>
             </div>
@@ -708,10 +523,10 @@ export const HealthExplorer: React.FC<HealthExplorerProps> = ({
                 Direção Clínica & Geral
               </span>
               <p className="font-extrabold text-slate-900 text-sm">
-                Dr. André Gaspar
+                {minhaUnidade.directorNome || 'A designar'}
               </p>
               <p className="text-[11px] text-emerald-700 font-semibold">
-                Diretor Geral em Exercício
+                {minhaUnidade.directorCargo || 'Diretor Clínico'}
               </p>
             </div>
           </div>
@@ -917,14 +732,14 @@ export const HealthExplorer: React.FC<HealthExplorerProps> = ({
           </p>
         </div>
 
-        {!isReadOnly && (
+        {!isReadOnly && !isAdmin && (canRegisterHealth || !userRole) && (
           <div className="flex items-center gap-2 shrink-0 xl:self-center self-start">
             <button
               id="btn-register-health"
               onClick={() => setShowAddModal(true)}
               className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold uppercase tracking-wider rounded-lg transition-all flex items-center gap-2 shadow-xs cursor-pointer shrink-0"
             >
-              <span>Pedir Registo de Hospital / Unidade de Saúde</span>
+              <span>{canRegisterHealth ? 'Registar Nova Unidade de Saúde' : 'Pedir Registo de Hospital / Unidade de Saúde'}</span>
             </button>
           </div>
         )}
@@ -1399,40 +1214,41 @@ export const HealthExplorer: React.FC<HealthExplorerProps> = ({
 
                   {/* Galeria de Fotos de Infraestrutura (mínimo 2 fotos obrigatórias) */}
                   {(() => {
-                    const defaultImgs = getDefaultDirecaoPhotos('hospital', 'saude');
-                    let fotosInfra = (selectedFacility.imagens && selectedFacility.imagens.length > 0) ? [...selectedFacility.imagens] : [];
-                    if (fotosInfra.length === 0) {
-                      fotosInfra = [selectedFacility.foto_url || defaultImgs[0], defaultImgs[1]];
-                    } else if (fotosInfra.length === 1) {
-                      fotosInfra.push(defaultImgs[1]);
-                    }
+                    const fotosInfra = [
+                      ...(Array.isArray(selectedFacility.imagens) ? selectedFacility.imagens : []),
+                      ...(selectedFacility.foto_url ? [selectedFacility.foto_url] : [])
+                    ].filter((u, idx, arr) => Boolean(u && u.trim()) && arr.indexOf(u) === idx);
                     return (
                       <div className="pt-2 border-t border-slate-100">
                         <p className="text-xs font-bold text-rose-700 uppercase tracking-wider mb-2">
-                          Registo Fotográfico da Infraestrutura (Mínimo 2 Fotos Oficiais)
+                          Registo Fotográfico da Infraestrutura
                         </p>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          {fotosInfra.map((imgSrc, imgIdx) => (
-                            <div key={imgIdx} className="border border-[#DEE2E6] rounded-xl overflow-hidden bg-slate-900 group shadow-xs">
-                              <img 
-                                src={resolvePortalAssetUrl(imgSrc)} 
-                                alt={`Infraestrutura da unidade ${selectedFacility.name} - Registo ${imgIdx + 1}`} 
-                                className="w-full h-44 object-cover group-hover:scale-105 transition-transform duration-300"
-                                onError={(e) => {
-                                  (e.target as HTMLImageElement).src = resolvePortalAssetUrl(defaultImgs[imgIdx % 2]);
-                                }}
-                              />
-                              <div className="p-2.5 bg-white border-t border-slate-100 flex items-center justify-between">
-                                <span className="text-[10px] font-bold text-rose-700 uppercase block truncate">
-                                  {imgIdx === 0 ? 'Fachada Principal / Entrada de Urgência' : 'Instalações Internas / Triagem e Enfermarias'}
-                                </span>
-                                <span className="text-[9px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded font-bold">
-                                  Foto {imgIdx + 1}/2+
-                                </span>
+                        {fotosInfra.length === 0 ? (
+                          <div className="border border-dashed border-[#DEE2E6] rounded-xl bg-slate-50 h-32 flex items-center justify-center text-xs text-slate-500">
+                            Nenhuma fotografia oficial registada para esta unidade.
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {fotosInfra.map((imgSrc, imgIdx) => (
+                              <div key={imgIdx} className="border border-[#DEE2E6] rounded-xl overflow-hidden bg-slate-100 group shadow-xs">
+                                <SafeImage
+                                  src={imgSrc}
+                                  alt={`Infraestrutura da unidade ${selectedFacility.name} - Registo ${imgIdx + 1}`}
+                                  fallbackType="building"
+                                  className="w-full h-44 object-cover group-hover:scale-105 transition-transform duration-300"
+                                />
+                                <div className="p-2.5 bg-white border-t border-slate-100 flex items-center justify-between">
+                                  <span className="text-[10px] font-bold text-rose-700 uppercase block truncate">
+                                    {imgIdx === 0 ? 'Fachada Principal / Entrada de Urgência' : 'Instalações Internas / Triagem e Enfermarias'}
+                                  </span>
+                                  <span className="text-[9px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded font-bold">
+                                    Foto {imgIdx + 1}
+                                  </span>
+                                </div>
                               </div>
-                            </div>
-                          ))}
-                        </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     );
                   })()}

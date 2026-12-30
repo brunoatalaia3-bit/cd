@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Wheat, Edit3, Plus, Trash2, CheckCircle2, Save,
   Landmark, Phone, Mail, MapPin, Clock, Sprout,
@@ -17,15 +17,25 @@ interface AdminAgriculturaSectionProps {
   onShowFeedback: (msg: string) => void;
   isReadOnly?: boolean;
   userRole?: string;
+  controlledTab?: 'info' | 'programas' | 'apoios' | 'avisos' | 'contactos';
 }
 
 export const AdminAgriculturaSection: React.FC<AdminAgriculturaSectionProps> = ({
   onShowFeedback,
   isReadOnly = false,
-  userRole = 'admin_geral'
+  userRole = 'admin_geral',
+  controlledTab
 }) => {
   const [data, setData] = useState<DirecaoAgriculturaData>(getStoredAgricultura());
-  const [activeTab, setActiveTab] = useState<'info' | 'programas' | 'apoios' | 'avisos' | 'contactos'>('info');
+  const [internalActiveTab, setInternalActiveTab] = useState<'info' | 'programas' | 'apoios' | 'avisos' | 'contactos'>(controlledTab || 'info');
+  const activeTab = controlledTab ?? internalActiveTab;
+  const setActiveTab = (next: 'info' | 'programas' | 'apoios' | 'avisos' | 'contactos') => setInternalActiveTab(next);
+
+  useEffect(() => {
+    if (controlledTab) {
+      setInternalActiveTab(controlledTab);
+    }
+  }, [controlledTab]);
 
   // Info States
   const [editMissao, setEditMissao] = useState(data.missao);
@@ -309,63 +319,65 @@ export const AdminAgriculturaSection: React.FC<AdminAgriculturaSectionProps> = (
           </div>
         </div>
 
-        {/* Sub-navegação */}
-        <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
-          <button
-            type="button"
-            onClick={() => setActiveTab('info')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeTab === 'info' ? 'bg-[#1054A3] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <Landmark className="w-3.5 h-3.5" />
-            <span>Informações</span>
-          </button>
+        {/* Sub-navegação local (oculta quando controlada pelo menu lateral) */}
+        {!controlledTab && (
+          <div className="flex flex-wrap items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200">
+            <button
+              type="button"
+              onClick={() => setActiveTab('info')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'info' ? 'bg-[#1054A3] text-white' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Landmark className="w-3.5 h-3.5" />
+              <span>Informações</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('programas')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeTab === 'programas' ? 'bg-[#1054A3] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <Sprout className="w-3.5 h-3.5" />
-            <span>Programas ({data.programas.length})</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('programas')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'programas' ? 'bg-[#1054A3] text-white' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Sprout className="w-3.5 h-3.5" />
+              <span>Programas ({data.programas.length})</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('apoios')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeTab === 'apoios' ? 'bg-[#1054A3] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <HelpingHand className="w-3.5 h-3.5" />
-            <span>Apoios ({data.apoios.length})</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('apoios')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'apoios' ? 'bg-[#1054A3] text-white' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <HelpingHand className="w-3.5 h-3.5" />
+              <span>Apoios ({data.apoios.length})</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('avisos')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeTab === 'avisos' ? 'bg-[#1054A3] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <AlertCircle className="w-3.5 h-3.5" />
-            <span>Avisos ({data.avisos.length})</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('avisos')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'avisos' ? 'bg-[#1054A3] text-white' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <AlertCircle className="w-3.5 h-3.5" />
+              <span>Avisos ({data.avisos.length})</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('contactos')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeTab === 'contactos' ? 'bg-[#1054A3] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <Phone className="w-3.5 h-3.5" />
-            <span>Contactos</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('contactos')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'contactos' ? 'bg-[#1054A3] text-white' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Phone className="w-3.5 h-3.5" />
+              <span>Contactos</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 1. ABA: INFORMAÇÕES */}

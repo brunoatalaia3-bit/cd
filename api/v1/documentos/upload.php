@@ -78,8 +78,76 @@ $caminhoRelativo = "{$subDir}/{$nomeFisico}";
 $destinoFinal = $realTargetDir . DIRECTORY_SEPARATOR . $nomeFisico;
 $checksum = hash_file('sha256', $file['tmp_name']) ?: null;
 
+$imgWidth = null;
+$imgHeight = null;
+$isImage = strpos($mimeType, 'image/') === 0;
+if ($isImage) {
+    $imgInfo = @getimagesize($file['tmp_name']);
+    if ($imgInfo === false || empty($imgInfo[0]) || empty($imgInfo[1])) {
+        sendJsonResponse(false, 'O ficheiro de imagem enviado está corrompido ou é inválido.', null, 415);
+    }
+    $imgWidth = (int)$imgInfo[0];
+    $imgHeight = (int)$imgInfo[1];
+}
+
 if (!move_uploaded_file($file['tmp_name'], $destinoFinal)) {
     sendJsonResponse(false, 'Falha ao guardar o ficheiro no servidor.', null, 500);
+}
+
+/**
+ * Gera versão miniatura (máx. 420x300) mantendo proporção quando a extensão GD está disponível.
+ * Faz fallback seguro sem interromper o upload caso GD ou suporte WebP não estejam ativos no servidor.
+ */
+$thumbPath = null;
+$thumbMime = null;
+$otimizacaoServidor = 'sem_gd';
+if ($isImage && function_exists('imagecreatetruecolor') && function_exists('imagecopyresampled')) {
+    $srcImg = null;
+    if ($mimeType === 'image/jpeg' && function_exists('imagecreatefromjpeg')) {
+        $srcImg = @imagecreatefromjpeg($destinoFinal);
+    } elseif ($mimeType === 'image/png' && function_exists('imagecreatefrompng')) {
+        $srcImg = @imagecreatefrompng($destinoFinal);
+    } elseif ($mimeType === 'image/webp' && function_exists('imagecreatefromwebp')) {
+        $srcImg = @imagecreatefromwebp($destinoFinal);
+    }
+
+    if ($srcImg !== false && $srcImg !== null && $imgWidth > 0 && $imgHeight > 0) {
+        $maxTW = 420;
+        $maxTH = 300;
+        $ratio = min($maxTW / $imgWidth, $maxTH / $imgHeight, 1.0);
+        $tw = max(1, (int)round($imgWidth * $ratio));
+        $th = max(1, (int)round($imgHeight * $ratio));
+        $dstImg = @imagecreatetruecolor($tw, $th);
+        if ($dstImg !== false) {
+            if ($mimeType === 'image/png' || $mimeType === 'image/webp') {
+                imagealphablending($dstImg, false);
+                imagesavealpha($dstImg, true);
+                $transparent = imagecolorallocatealpha($dstImg, 0, 0, 0, 127);
+                imagefilledrectangle($dstImg, 0, 0, $tw, $th, $transparent);
+            }
+            @imagecopyresampled($dstImg, $srcImg, 0, 0, 0, 0, $tw, $th, $imgWidth, $imgHeight);
+            if (function_exists('imagewebp')) {
+                $candidateThumb = $realTargetDir . DIRECTORY_SEPARATOR . "{$uuid}_thumb.webp";
+                if (@imagewebp($dstImg, $candidateThumb, 74)) {
+                    $thumbPath = $candidateThumb;
+                    $thumbMime = 'image/webp';
+                    $otimizacaoServidor = 'gd_thumb_webp';
+                }
+            }
+            if ($thumbPath === null && function_exists('imagejpeg')) {
+                $candidateThumb = $realTargetDir . DIRECTORY_SEPARATOR . "{$uuid}_thumb.jpg";
+                if (@imagejpeg($dstImg, $candidateThumb, 78)) {
+                    $thumbPath = $candidateThumb;
+                    $thumbMime = 'image/jpeg';
+                    $otimizacaoServidor = 'gd_thumb_jpeg';
+                }
+            }
+            imagedestroy($dstImg);
+        }
+        imagedestroy($srcImg);
+    } else {
+        $otimizacaoServidor = 'gd_fallback_original';
+    }
 }
 
 try {
@@ -132,24 +200,37 @@ try {
         ]);
     }
 
-    logAudit($db, $user['id'], 'DOCUMENTO_ENVIADO', 'documentos', 'documentos', $docId, "Upload seguro ({$mimeType}, {$sizeBytes} bytes).");
+    logAudit($db, $user['id'], 'DOCUMENTO_ENVIADO', 'documentos', 'documentos', $docId, "Upload seguro ({$mimeType}, {$sizeBytes} bytes, {$otimizacaoServidor}).");
     $db->commit();
 
     $nomeOriginal = substr(basename((string)$file['name']), 0, 255);
-    $inlineSuffix = strpos($mimeType, 'image/') === 0 && $visibilidade === 'publico' ? '&inline=1' : '';
+    $inlineSuffix = $isImage && $visibilidade === 'publico' ? '&inline=1' : '';
+    $downloadUrl = '/api/v1/documentos/download.php?uuid=' . urlencode($uuid) . $inlineSuffix;
+    $thumbnailUrl = $thumbPath !== null ? ($downloadUrl . '&thumb=1') : null;
     sendJsonResponse(true, 'Ficheiro enviado com sucesso.', [
-        'id'              => $docId,
-        'uuid_publico'    => $uuid,
-        'nome_original'   => $nomeOriginal,
-        'mime_type'       => $mimeType,
-        'tamanho'         => $sizeBytes,
-        'tamanho_bytes'   => $sizeBytes,
-        'checksum_sha256' => $checksum,
-        'visibilidade'    => $visibilidade,
-        'download_url'    => '/api/v1/documentos/download.php?uuid=' . urlencode($uuid) . $inlineSuffix,
+        'id'                  => $docId,
+        'uuid_publico'        => $uuid,
+        'nome_original'       => $nomeOriginal,
+        'nome_armazenado'     => $nomeFisico,
+        'extensao'            => $ext,
+        'mime_type'           => $mimeType,
+        'tamanho'             => $sizeBytes,
+        'tamanho_bytes'       => $sizeBytes,
+        'largura'             => $imgWidth,
+        'altura'              => $imgHeight,
+        'checksum_sha256'     => $checksum,
+        'visibilidade'        => $visibilidade,
+        'caminho_relativo'    => $caminhoRelativo,
+        'download_url'        => $downloadUrl,
+        'thumbnail_url'       => $thumbnailUrl,
+        'thumbnail_mime_type' => $thumbMime,
+        'otimizacao_servidor' => $otimizacaoServidor,
     ], 201);
 } catch (Throwable $e) {
     @unlink($destinoFinal);
+    if ($thumbPath !== null) {
+        @unlink($thumbPath);
+    }
     if (isset($db) && $db instanceof PDO && $db->inTransaction()) {
         $db->rollBack();
     }

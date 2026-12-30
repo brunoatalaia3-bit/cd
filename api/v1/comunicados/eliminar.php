@@ -18,11 +18,14 @@ if ($id <= 0) {
 
 try {
     $db = getDatabaseConnection();
-    $chk = $db->prepare('SELECT id, assunto FROM comunicados WHERE id = :id AND eliminado_em IS NULL LIMIT 1');
+    $chk = $db->prepare('SELECT id, assunto, remetente_utilizador_id, remetente_direcao_id FROM comunicados WHERE id = :id AND eliminado_em IS NULL LIMIT 1');
     $chk->execute([':id' => $id]);
     $row = $chk->fetch();
     if (!$row) {
         sendJsonResponse(false, 'Comunicado não encontrado.', null, 404);
+    }
+    if (!isMunicipalWideUser($user) && (int)($row['remetente_utilizador_id'] ?? 0) !== (int)$user['id']) {
+        enforceDirectionScope($user, $row['remetente_direcao_id'] !== null ? (int)$row['remetente_direcao_id'] : null);
     }
 
     $agora = utcNow();

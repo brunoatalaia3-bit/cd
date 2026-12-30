@@ -14,7 +14,7 @@ try {
 
     $direcoes = $db->query(
         'SELECT id, codigo, slug, nome, descricao, ordem
-         FROM direcoes WHERE ativo = 1 ORDER BY ordem ASC, nome ASC'
+         FROM direcoes WHERE ativo = 1 AND eliminado_em IS NULL ORDER BY ordem ASC, nome ASC'
     )->fetchAll();
 
     $categorias = $db->query(

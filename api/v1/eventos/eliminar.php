@@ -20,12 +20,18 @@ try {
     $db = getDatabaseConnection();
     $agora = utcNow();
     $db->beginTransaction();
-    $stmt = $db->prepare("UPDATE eventos SET estado = 'arquivado', eliminado_em = :elim, atualizado_em = :atualizado WHERE id = :id AND eliminado_em IS NULL");
-    $stmt->execute([':elim' => $agora, ':atualizado' => $agora, ':id' => $id]);
-    if ($stmt->rowCount() === 0) {
+    $curStmt = $db->prepare('SELECT id, direcao_origem_id FROM eventos WHERE id = :id AND eliminado_em IS NULL LIMIT 1 FOR UPDATE');
+    $curStmt->execute([':id' => $id]);
+    $current = $curStmt->fetch();
+    if (!$current) {
         $db->rollBack();
         sendJsonResponse(false, 'Evento não encontrado.', null, 404);
     }
+    if (!isMunicipalWideUser($user)) {
+        enforceDirectionScope($user, $current['direcao_origem_id'] !== null ? (int)$current['direcao_origem_id'] : null);
+    }
+    $stmt = $db->prepare("UPDATE eventos SET estado = 'arquivado', eliminado_em = :elim, atualizado_em = :atualizado WHERE id = :id AND eliminado_em IS NULL");
+    $stmt->execute([':elim' => $agora, ':atualizado' => $agora, ':id' => $id]);
     logAudit($db, $user['id'], 'EVENTO_ELIMINADO_LOGICO', 'eventos', 'eventos', $id, 'Evento arquivado logicamente.');
     $db->commit();
     sendJsonResponse(true, 'Evento removido logicamente com sucesso.');

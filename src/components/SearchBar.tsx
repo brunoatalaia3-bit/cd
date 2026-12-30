@@ -15,9 +15,9 @@ import {
   getStoredNews,
   getStoredSchools,
   getStoredHealthFacilities,
-  getStoredInstituicoes
+  getStoredInstituicoes,
+  getAdministrationData
 } from '../data/municipalStore';
-import { govMembersList } from '../data/municipalData';
 import { DIRECAO_CONFIGS, getStoredDirecaoEntidades } from '../data/direcoesEntidadesData';
 import { getIdentidadeDirecao } from '../data/direcoesFormulariosSchema';
 
@@ -386,19 +386,25 @@ export const SearchBar: React.FC<SearchBarProps> = ({ isOpen, onClose, onNavigat
       });
     });
 
-    // 6. Órgãos de Direção (membros do executivo)
-    govMembersList.forEach((member, idx) => {
+    // 6. Órgãos de Direção (membros dinâmicos do executivo)
+    const adminData = getAdministrationData();
+    const dynamicGovMembers = [
+      adminData.administradorPrincipal,
+      ...(adminData.adjuntos || [])
+    ].filter(m => m && m.name);
+
+    dynamicGovMembers.forEach((member, idx) => {
       items.push({
         id: `gov-${idx}`,
         title: member.name,
-        description: `${member.role} - ${member.bio.slice(0, 100)}...`,
+        description: `${member.role} - ${(member.bio || '').slice(0, 100)}...`,
         category: 'Órgãos de Direção',
         url: '/administracao?tab=direcao',
         type: 'administracao',
         titleNorm: normalizeSearchText(member.name),
         categoryNorm: normalizeSearchText('Órgãos de Direção'),
         locationNorm: '',
-        searchBlob: normalizeSearchText(`${member.name} ${member.role} ${member.bio}`)
+        searchBlob: normalizeSearchText(`${member.name} ${member.role} ${member.bio || ''}`)
       });
     });
 

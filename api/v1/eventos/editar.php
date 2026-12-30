@@ -40,8 +40,16 @@ try {
     }
     if (array_key_exists('imagem_doc_id', $input)) {
         $rawDoc = $input['imagem_doc_id'];
+        $docId = ($rawDoc !== null && $rawDoc !== '' && (int)$rawDoc > 0) ? (int)$rawDoc : null;
+        if ($docId !== null) {
+            $chkDoc = $db->prepare('SELECT id FROM documentos WHERE id = :did AND eliminado_em IS NULL LIMIT 1');
+            $chkDoc->execute([':did' => $docId]);
+            if (!$chkDoc->fetch()) {
+                sendJsonResponse(false, 'Documento de imagem indicado não existe.', null, 422);
+            }
+        }
         $updates[] = 'imagem_doc_id = :img_doc_id';
-        $params[':img_doc_id'] = ($rawDoc !== null && $rawDoc !== '' && (int)$rawDoc > 0) ? (int)$rawDoc : null;
+        $params[':img_doc_id'] = $docId;
     }
     if (array_key_exists('estado', $input)) {
         $novoEstado = trim((string)$input['estado']);

@@ -1,22 +1,32 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRight, Calendar, Tag, BookOpen, X, Newspaper, ShieldAlert, Building2, Users } from 'lucide-react';
+import { ArrowRight, Calendar, Tag, BookOpen, X, Newspaper, ShieldAlert, Clock, MapPin } from 'lucide-react';
 import { AdminHeroSlider } from '../components/AdminHeroSlider';
 import { NewsCard } from '../components/NewsCard';
 import { StatisticCard } from '../components/StatisticCard';
 import { SectionTitle } from '../components/SectionTitle';
-import { getStoredAlerts, getStoredNews, ExtendedNewsItem, ExtendedAlertItem, syncStatisticsFromApi } from '../data/municipalStore';
-import { apiListarNoticias, apiGetEstatisticas } from '../services/apiConfig';
+import {
+  getStoredAlerts,
+  getStoredNews,
+  getStoredEvents,
+  ExtendedNewsItem,
+  ExtendedAlertItem,
+  StoredEventItem,
+  syncStatisticsFromApi,
+  sincronizarConfiguracoesPortalPhp,
+  sincronizarEventosComMySQL
+} from '../data/municipalStore';
+import { apiListarNoticias } from '../services/apiConfig';
 import { useMunicipalStats } from '../services/apiData';
 import { sanitizarUrlImagem } from '../utils/imageOptimizer';
 import { SafeImage } from '../components/common/SafeImage';
-import { StatisticItem } from '../types';
 
 export const Home: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [alerts, setAlerts] = useState<ExtendedAlertItem[]>([]);
+  const [alerts, setAlerts] = useState<ExtendedAlertItem[]>(() => getStoredAlerts(false));
   const [news, setNews] = useState<ExtendedNewsItem[]>(() => getStoredNews(false));
+  const [events, setEvents] = useState<StoredEventItem[]>(() => getStoredEvents().filter(e => e.status === 'Publicado'));
   const { statistics } = useMunicipalStats();
   const [showAllNews, setShowAllNews] = useState(false);
 
@@ -52,7 +62,7 @@ export const Home: React.FC = () => {
             featured: Boolean(n.destaque),
             author: n.autor || 'Gabinete de Comunicação Social e Imprensa',
             status: 'Publicado',
-            views: 142
+            views: Number(n.visualizacoes ?? n.views ?? 0)
           };
         });
         setNews(mapped);
@@ -67,18 +77,23 @@ export const Home: React.FC = () => {
   const loadData = () => {
     setAlerts(getStoredAlerts(false));
     setNews(getStoredNews(false));
+    setEvents(getStoredEvents().filter(e => e.status === 'Publicado'));
   };
 
   useEffect(() => {
     loadData();
-    loadNoticiasDiretoDaApi();
-    syncStatisticsFromApi();
+    void sincronizarConfiguracoesPortalPhp().then(loadData);
+    void sincronizarEventosComMySQL().then(loadData);
+    void loadNoticiasDiretoDaApi();
+    void syncStatisticsFromApi();
     window.addEventListener('municipal_news_changed', loadData);
     window.addEventListener('municipal_alerts_changed', loadData);
+    window.addEventListener('municipal_events_changed', loadData);
     window.addEventListener('municipal_data_changed', loadData);
     return () => {
       window.removeEventListener('municipal_news_changed', loadData);
       window.removeEventListener('municipal_alerts_changed', loadData);
+      window.removeEventListener('municipal_events_changed', loadData);
       window.removeEventListener('municipal_data_changed', loadData);
     };
   }, []);
@@ -108,7 +123,17 @@ export const Home: React.FC = () => {
             {alerts.length > 0 ? (
               <>
                 <div className="flex items-center gap-2">
-                  <span className="text-[9px] font-bold uppercase px-2 py-0.5 bg-red-100 text-red-600 rounded">Urgente</span>
+                  <span
+                    className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded ${
+                      alerts[0].type === 'urgente'
+                        ? 'bg-red-100 text-red-600'
+                        : alerts[0].type === 'warning'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-blue-100 text-[#1054A3]'
+                    }`}
+                  >
+                    {alerts[0].type === 'urgente' ? 'Urgente' : alerts[0].type === 'warning' ? 'Aviso' : 'Informativo'}
+                  </span>
                   <span className="text-[10px] text-[#5C677D] font-bold">{alerts[0].date}</span>
                 </div>
                 <h3 className="font-sans font-bold text-sm text-[#212529] tracking-tight">{alerts[0].title}</h3>
@@ -195,6 +220,66 @@ export const Home: React.FC = () => {
                 Não existem notícias, comunicados ou editais ativos no momento. Quando a Administração Municipal publicar novos informativos ou notas oficiais, eles serão apresentados aqui em tempo real.
               </p>
             </div>
+          </div>
+        )}
+      </section>
+
+      {/* 5. Agenda & Eventos Municipais */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+        <SectionTitle
+          title="Agenda & Eventos Municipais"
+          subtitle="Cerimónias institucionais, feiras comunitárias, campanhas e atividades públicas no Município do Cacuaco."
+        />
+
+        {events.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {events.slice(0, 6).map((ev) => (
+              <article
+                key={ev.id}
+                className="bg-white border border-[#DEE2E6] rounded-xl overflow-hidden shadow-xs flex flex-col justify-between"
+              >
+                <div>
+                  <div className="relative h-44 bg-slate-100 overflow-hidden">
+                    <SafeImage
+                      src={ev.imagem}
+                      alt={ev.titulo}
+                      fallbackType="image"
+                      className="w-full h-full object-cover"
+                      iconClassName="w-9 h-9"
+                    />
+                    <span className="absolute top-2.5 left-2.5 text-[10px] font-bold uppercase bg-[#1054A3]/90 text-white px-2.5 py-0.5 rounded">
+                      {ev.categoria}
+                    </span>
+                  </div>
+                  <div className="p-5 space-y-2.5">
+                    <h3 className="font-sans font-bold text-sm text-[#212529] leading-snug line-clamp-2">
+                      {ev.titulo}
+                    </h3>
+                    <p className="text-xs text-[#5C677D] leading-relaxed line-clamp-3">
+                      {ev.descricao}
+                    </p>
+                  </div>
+                </div>
+                <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 space-y-1.5 text-[11px] text-[#5C677D] font-medium">
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-3.5 h-3.5 text-[#1054A3] shrink-0" />
+                    <span>{ev.data}{ev.hora ? ` às ${ev.hora}` : ''}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <MapPin className="w-3.5 h-3.5 text-[#F5A623] shrink-0" />
+                    <span className="truncate">{ev.local}</span>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <div className="bg-white border border-slate-200 rounded-xl p-6 text-center space-y-2 shadow-xs">
+            <Calendar className="w-6 h-6 text-[#1054A3] mx-auto" />
+            <h4 className="text-sm font-bold text-[#212529]">Sem Eventos Públicos Agendados no Momento</h4>
+            <p className="text-xs text-[#5C677D] max-w-lg mx-auto">
+              As próximas atividades e cerimónias municipais publicadas pela Administração serão exibidas automaticamente aqui.
+            </p>
           </div>
         )}
       </section>

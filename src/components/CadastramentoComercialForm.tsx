@@ -2,7 +2,7 @@ import React, { useState, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CheckCircle2, Send, RotateCcw, Download, Smartphone, AlertCircle, Search, Copy, Check } from 'lucide-react';
 import { 
-  createNewProtocol, 
+  createNewProtocolAsync, 
   ProtocolItem, 
   saveCadastramentoComercial, 
   addComunicadoInstitucional 
@@ -330,7 +330,7 @@ export const CadastramentoComercialForm: React.FC<CadastramentoComercialFormProp
         .map(c => `- ${c.label}: ${c.valor}`)
         .join('\n');
 
-      const created = createNewProtocol({
+      const created = await createNewProtocolAsync({
         cidadaoNome: cadResponsavel.trim(),
         cidadaoEmail: cadEmail.trim() || undefined,
         cidadaoTelefone: cadTelefone.trim(),
@@ -458,9 +458,9 @@ export const CadastramentoComercialForm: React.FC<CadastramentoComercialFormProp
 
       setGeneratedProtocol(created);
       setSubmitted(true);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Erro ao submeter cadastramento comercial:', err);
-      setFormErro('Ocorreu um erro ao submeter o cadastramento. Verifique os dados e fotografias e tente novamente.');
+      setFormErro(err?.message || 'Ocorreu um erro ao submeter o cadastramento. Verifique os dados e fotografias e tente novamente.');
     } finally {
       setIsSubmitting(false);
     }

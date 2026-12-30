@@ -21,6 +21,7 @@ CREATE INDEX `idx_cfg_publica` ON `configuracoes_sistema` (`publica`);
 CREATE INDEX `idx_dir_ativo_ordem` ON `direcoes` (`ativo`, `ordem`);
 CREATE INDEX `idx_membros_ativo_ordem` ON `membros_governo` (`ativo`, `ordem`);
 CREATE INDEX `idx_inst_cat_aprov` ON `instituicoes` (`categoria_id`, `estado_aprovacao`);
+CREATE INDEX `idx_inst_est_op` ON `instituicoes` (`estado_operacional`);
 CREATE INDEX `idx_inst_dir_ativo` ON `instituicoes` (`direcao_id`, `ativo`);
 CREATE INDEX `idx_inst_dist_bairro` ON `instituicoes` (`distrito_id`, `bairro_id`);
 CREATE INDEX `idx_inst_nome` ON `instituicoes` (`nome`);
@@ -37,6 +38,7 @@ CREATE INDEX `idx_pconv_prot_estado` ON `protocolo_convocatorias` (`protocolo_id
 CREATE INDEX `idx_pconv_data` ON `protocolo_convocatorias` (`data_comparecencia`);
 CREATE INDEX `idx_cad_nif` ON `cadastramentos_comerciais` (`nif`);
 CREATE INDEX `idx_cad_alvara_dist` ON `cadastramentos_comerciais` (`alvara_status`, `distrito_id`);
+CREATE INDEX `idx_cad_validacao` ON `cadastramentos_comerciais` (`estado_validacao`);
 CREATE INDEX `idx_transp_estado_tipo` ON `pedidos_transporte` (`estado`, `tipo_pedido`);
 CREATE INDEX `idx_agend_data_estado` ON `agendamentos` (`data_agendada`, `estado`);
 CREATE INDEX `idx_com_canal_estado` ON `comunicados` (`canal`, `estado`);
@@ -48,6 +50,7 @@ CREATE INDEX `idx_docv_entidade` ON `documento_vinculos` (`entidade_tipo`, `enti
 CREATE INDEX `idx_fa_entidade` ON `fluxo_aprovacoes` (`entidade_tipo`, `entidade_id`);
 CREATE INDEX `idx_fa_estado_data` ON `fluxo_aprovacoes` (`estado`, `submetido_em`);
 CREATE INDEX `idx_not_estado_data` ON `noticias` (`estado`, `data_publicacao`);
+CREATE INDEX `idx_not_categoria` ON `noticias` (`categoria`);
 CREATE INDEX `idx_ev_estado_data` ON `eventos` (`estado`, `data_evento`);
 CREATE INDEX `idx_gal_estado_cat` ON `galeria_itens` (`estado`, `categoria`);
 CREATE INDEX `idx_car_ativo_ordem` ON `carrossel_slides` (`ativo`, `ordem`);

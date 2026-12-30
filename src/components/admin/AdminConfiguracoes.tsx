@@ -26,40 +26,55 @@ import {
   saveEditorialSettings,
   EditorialSettings,
   getStoredContentSMS,
-  sendContentApprovalSMS
+  sendContentApprovalSMS,
+  sincronizarConfiguracoesPortalPhp
 } from '../../data/municipalStore';
 import { uploadImagemOtimizada } from '../../utils/imageOptimizer';
+import { resolvePortalAssetUrl } from '../../utils/portalPaths';
 import { ImageDropzoneUploader } from '../common/ImageDropzoneUploader';
 
 interface AdminConfiguracoesProps {
   onShowFeedback: (msg: string) => void;
   initialSubTab?: 'geral' | 'direcao' | 'sobre' | 'urgencias' | 'estatisticas' | 'editorial';
+  activeSubTab?: 'geral' | 'direcao' | 'sobre' | 'urgencias' | 'estatisticas' | 'editorial';
   userRole?: string;
 }
 
 export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({ 
   onShowFeedback, 
   initialSubTab,
+  activeSubTab: controlledSubTab,
   userRole 
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'geral' | 'direcao' | 'sobre' | 'urgencias' | 'estatisticas' | 'editorial'>(
-    initialSubTab || (userRole === 'admin_plataforma' || userRole === 'gestor_conteudo' ? 'editorial' : 'geral')
+  const [internalSubTab, setInternalSubTab] = useState<'geral' | 'direcao' | 'sobre' | 'urgencias' | 'estatisticas' | 'editorial'>(
+    controlledSubTab || initialSubTab || (userRole === 'admin_plataforma' || userRole === 'gestor_conteudo' ? 'direcao' : 'geral')
   );
+  const activeSubTab = controlledSubTab ?? internalSubTab;
+
+  useEffect(() => {
+    if (controlledSubTab) {
+      setInternalSubTab(controlledSubTab);
+    }
+  }, [controlledSubTab]);
 
   const [editorialSettings, setEditorialSettings] = useState<EditorialSettings>(() => getEditorialSettings());
   const [newCategoriaInput, setNewCategoriaInput] = useState('');
   const [smsTestSuccess, setSmsTestSuccess] = useState(false);
 
-  const handleSaveEditorialSettings = (e: React.FormEvent) => {
+  const handleSaveEditorialSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    saveEditorialSettings(editorialSettings);
-    onShowFeedback('Configurações de Política Editorial e Alertas SMS guardadas com sucesso pelo Administrador da Plataforma Digital!');
+    const res = await saveEditorialSettings(editorialSettings);
+    if (!res.sucesso) {
+      onShowFeedback(`Erro ao guardar Política Editorial: ${res.message || 'Falha de comunicação com o servidor.'}`);
+      return;
+    }
+    onShowFeedback('Configurações de Política Editorial e Alertas SMS guardadas com sucesso na base de dados!');
   };
 
-  const handleAddCategoria = () => {
+  const handleAddCategoria = async () => {
     if (!newCategoriaInput.trim()) return;
     if (editorialSettings.categoriasAtivas.includes(newCategoriaInput.trim())) {
-      alert('Esta categoria já existe na lista.');
+      onShowFeedback('Esta categoria já existe na lista.');
       return;
     }
     const updated = {
@@ -67,14 +82,18 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
       categoriasAtivas: [...editorialSettings.categoriasAtivas, newCategoriaInput.trim()]
     };
     setEditorialSettings(updated);
-    saveEditorialSettings(updated);
+    const res = await saveEditorialSettings(updated);
+    if (!res.sucesso) {
+      onShowFeedback(`Erro ao guardar categoria no servidor: ${res.message || 'Falha ao persistir.'}`);
+      return;
+    }
     setNewCategoriaInput('');
-    onShowFeedback(`Categoria "${newCategoriaInput.trim()}" adicionada às pautas do Portal!`);
+    onShowFeedback(`Categoria "${newCategoriaInput.trim()}" adicionada e guardada no Portal!`);
   };
 
-  const handleRemoveCategoria = (cat: string) => {
+  const handleRemoveCategoria = async (cat: string) => {
     if (editorialSettings.categoriasAtivas.length <= 1) {
-      alert('Deve manter pelo menos uma categoria ativa no portal.');
+      onShowFeedback('Deve manter pelo menos uma categoria ativa no portal.');
       return;
     }
     const updated = {
@@ -82,8 +101,12 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
       categoriasAtivas: editorialSettings.categoriasAtivas.filter(c => c !== cat)
     };
     setEditorialSettings(updated);
-    saveEditorialSettings(updated);
-    onShowFeedback(`Categoria "${cat}" removida.`);
+    const res = await saveEditorialSettings(updated);
+    if (!res.sucesso) {
+      onShowFeedback(`Erro ao remover categoria no servidor: ${res.message || 'Falha ao persistir.'}`);
+      return;
+    }
+    onShowFeedback(`Categoria "${cat}" removida e atualizada no servidor.`);
   };
 
   const handleSendTestSms = () => {
@@ -114,10 +137,10 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
   };
 
   useEffect(() => {
-    if (initialSubTab) {
-      setActiveSubTab(initialSubTab);
+    if (initialSubTab && !controlledSubTab) {
+      setInternalSubTab(initialSubTab);
     }
-  }, [initialSubTab]);
+  }, [initialSubTab, controlledSubTab]);
 
   // Image upload refs
   const principalFileInputRef = useRef<HTMLInputElement>(null);
@@ -137,7 +160,11 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
         }
       };
       setAdminOrg(updatedOrg);
-      saveAdministrationData(updatedOrg);
+      const persistRes = await saveAdministrationData(updatedOrg);
+      if (!persistRes.sucesso) {
+        onShowFeedback(`Fotografia carregada, mas falhou ao gravar no servidor: ${persistRes.message || 'Erro de permissão ou rede.'}`);
+        return;
+      }
       onShowFeedback(`Fotografia do Administrador atualizada e otimizada (${res.reducaoPercentual}% menor). Já visível no portal público!`);
     } catch (err) {
       console.error(err);
@@ -162,7 +189,7 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
   const [contactosState, setContactosState] = useState<ContactosData>(getContactosData());
   const [logoUrl, setLogoUrl] = useState('/logo-cacuaco.png');
   const [faviconUrl, setFaviconUrl] = useState('/favicon.ico');
-  const [heroImgUrl, setHeroImgUrl] = useState('/cacuaco_sede_banner_1790785538665.jpg');
+  const [heroImgUrl, setHeroImgUrl] = useState('');
 
   // --- SUBTAB 2: ÓRGÃO DE DIREÇÃO DA ADMINISTRAÇÃO ---
   const [adminOrg, setAdminOrg] = useState<AdministrationData>(getAdministrationData());
@@ -194,29 +221,71 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
   const [editingAlertId, setEditingAlertId] = useState<string | null>(null);
 
   useEffect(() => {
-    setContactosState(getContactosData());
-    setAdminOrg(getAdministrationData());
-    setSobreData(getSobreData());
-    setAlertsList(getStoredAlerts(true));
+    const syncLocalStates = () => {
+      const c = getContactosData();
+      setContactosState(c);
+      setLogoUrl(c.logoUrl || '/logo-cacuaco.png');
+      setHeroImgUrl(c.heroBannerUrl || '');
+      setAdminOrg(getAdministrationData());
+      setSobreData(getSobreData());
+      setAlertsList(getStoredAlerts(true));
+      setEditorialSettings(getEditorialSettings());
+    };
+
+    syncLocalStates();
+    void sincronizarConfiguracoesPortalPhp().then(syncLocalStates);
+
+    window.addEventListener('municipal_data_changed', syncLocalStates);
+    window.addEventListener('municipal_contactos_changed', syncLocalStates);
+    window.addEventListener('municipal_administration_changed', syncLocalStates);
+    window.addEventListener('municipal_sobre_changed', syncLocalStates);
+    window.addEventListener('municipal_alerts_changed', syncLocalStates);
+    window.addEventListener('municipal_editorial_settings_changed', syncLocalStates);
+
+    return () => {
+      window.removeEventListener('municipal_data_changed', syncLocalStates);
+      window.removeEventListener('municipal_contactos_changed', syncLocalStates);
+      window.removeEventListener('municipal_administration_changed', syncLocalStates);
+      window.removeEventListener('municipal_sobre_changed', syncLocalStates);
+      window.removeEventListener('municipal_alerts_changed', syncLocalStates);
+      window.removeEventListener('municipal_editorial_settings_changed', syncLocalStates);
+    };
   }, []);
 
   // --- MÉTODOS DE AÇÃO ---
-  const handleSaveGeral = (e: React.FormEvent) => {
+  const handleSaveGeral = async (e: React.FormEvent) => {
     e.preventDefault();
-    saveContactosData(contactosState);
-    onShowFeedback('Contactos, telefones e dados do "Fale Connosco" guardados com sucesso! Visíveis no portal público.');
+    const payload: ContactosData = {
+      ...contactosState,
+      logoUrl: logoUrl.trim() || '/logo-cacuaco.png',
+      heroBannerUrl: heroImgUrl.trim()
+    };
+    const res = await saveContactosData(payload);
+    if (!res.sucesso) {
+      onShowFeedback(`Erro ao guardar Contactos no servidor: ${res.message || 'Verifique a ligação ou permissões.'}`);
+      return;
+    }
+    onShowFeedback('Contactos, telefones e dados do "Fale Connosco" guardados na base de dados e visíveis no portal público!');
   };
 
-  const handleSaveDirecao = (e: React.FormEvent) => {
+  const handleSaveDirecao = async (e: React.FormEvent) => {
     e.preventDefault();
-    saveAdministrationData(adminOrg);
-    onShowFeedback('Informações do Órgão de Direção atualizadas com sucesso! As alterações já estão visíveis no site público.');
+    const res = await saveAdministrationData(adminOrg);
+    if (!res.sucesso) {
+      onShowFeedback(`Erro ao guardar Órgão de Direção no servidor: ${res.message || 'Verifique a ligação ou permissões.'}`);
+      return;
+    }
+    onShowFeedback('Informações do Órgão de Direção guardadas na base de dados e visíveis no site público!');
   };
 
-  const handleSaveSobre = (e: React.FormEvent) => {
+  const handleSaveSobre = async (e: React.FormEvent) => {
     e.preventDefault();
-    saveSobreData(sobreData);
-    onShowFeedback('Conteúdo da página "Sobre o Município" atualizado com sucesso! As alterações já estão visíveis no site público.');
+    const res = await saveSobreData(sobreData);
+    if (!res.sucesso) {
+      onShowFeedback(`Erro ao guardar página "Sobre" no servidor: ${res.message || 'Verifique a ligação ou permissões.'}`);
+      return;
+    }
+    onShowFeedback('Conteúdo da página "Sobre o Município" guardado na base de dados e visível no site público!');
   };
 
   // Handlers para Eixos de Governação
@@ -248,7 +317,7 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
     setAdjuntoName('');
     setAdjuntoRole('Administrador Municipal-Adjunto');
     setAdjuntoBio('');
-    setAdjuntoPhoto('/almeida_inacio.jpg');
+    setAdjuntoPhoto('');
     setShowAdjuntoModal(true);
   };
 
@@ -261,7 +330,7 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
     setShowAdjuntoModal(true);
   };
 
-  const handleSaveAdjuntoModal = () => {
+  const handleSaveAdjuntoModal = async () => {
     if (!adjuntoName.trim()) {
       alert('Por favor informe o nome do responsável.');
       return;
@@ -285,7 +354,7 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
         name: adjuntoName.trim(),
         role: adjuntoRole.trim(),
         bio: adjuntoBio.trim(),
-        photo: adjuntoPhoto || '/alcresia_cavala.jpg'
+        photo: adjuntoPhoto || ''
       };
       updatedOrg = {
         ...adminOrg,
@@ -294,20 +363,28 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
     }
 
     setAdminOrg(updatedOrg);
-    saveAdministrationData(updatedOrg);
-    onShowFeedback('Fotografia e dados do Administrador Adjunto atualizados com sucesso no portal público!');
+    const res = await saveAdministrationData(updatedOrg);
+    if (!res.sucesso) {
+      onShowFeedback(`Erro ao guardar Administrador Adjunto no servidor: ${res.message || 'Falha ao persistir.'}`);
+      return;
+    }
+    onShowFeedback('Fotografia e dados do Administrador Adjunto guardados com sucesso no portal público!');
     setShowAdjuntoModal(false);
   };
 
-  const handleDeleteAdjunto = (id: string) => {
+  const handleDeleteAdjunto = async (id: string) => {
     if (window.confirm('Tem a certeza que deseja remover este responsável do Órgão de Direção?')) {
       const updatedOrg: AdministrationData = {
         ...adminOrg,
         adjuntos: adminOrg.adjuntos.filter(a => a.id !== id)
       };
       setAdminOrg(updatedOrg);
-      saveAdministrationData(updatedOrg);
-      onShowFeedback('Responsável removido do Órgão de Direção.');
+      const res = await saveAdministrationData(updatedOrg);
+      if (!res.sucesso) {
+        onShowFeedback(`Erro ao remover responsável no servidor: ${res.message || 'Falha ao persistir.'}`);
+        return;
+      }
+      onShowFeedback('Responsável removido do Órgão de Direção e atualizado no portal.');
     }
   };
 
@@ -374,7 +451,7 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
   };
 
   // Handlers para Alertas e Urgências (Faixa da Página Inicial)
-  const handleSaveAlert = (e: React.FormEvent) => {
+  const handleSaveAlert = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!alertTitulo.trim() || !alertMensagem.trim()) {
       alert('Por favor preencha o título e a mensagem do aviso de urgência.');
@@ -392,8 +469,12 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
         status: 'Ativo' as const
       } : a);
       setAlertsList(updated);
-      saveAlertsList(updated);
-      onShowFeedback('Aviso de urgência atualizado com sucesso!');
+      const res = await saveAlertsList(updated);
+      if (!res.sucesso) {
+        onShowFeedback(`Erro ao atualizar alerta no servidor: ${res.message || 'Falha ao persistir.'}`);
+        return;
+      }
+      onShowFeedback('Aviso de urgência atualizado e publicado no portal público!');
     } else {
       const newAlert: ExtendedAlertItem = {
         id: 'alert-' + Date.now(),
@@ -405,7 +486,11 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
       };
       const updated: ExtendedAlertItem[] = [newAlert, ...alertsList];
       setAlertsList(updated);
-      saveAlertsList(updated);
+      const res = await saveAlertsList(updated);
+      if (!res.sucesso) {
+        onShowFeedback(`Erro ao publicar alerta no servidor: ${res.message || 'Falha ao persistir.'}`);
+        return;
+      }
       onShowFeedback('Novo aviso de urgência publicado na página inicial!');
     }
 
@@ -422,7 +507,7 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
     setAlertNivel(a.type === 'urgente' ? 'urgente' : a.type === 'warning' ? 'warning' : 'info');
   };
 
-  const handleToggleAlertStatus = (id: string) => {
+  const handleToggleAlertStatus = async (id: string) => {
     const updated: ExtendedAlertItem[] = alertsList.map(a => {
       if (a.id === id) {
         const newStatus: 'Ativo' | 'Expirado' = a.status === 'Ativo' ? 'Expirado' : 'Ativo';
@@ -431,85 +516,111 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
       return a;
     });
     setAlertsList(updated);
-    saveAlertsList(updated);
-    onShowFeedback('Estado do aviso de urgência alterado.');
+    const res = await saveAlertsList(updated);
+    if (!res.sucesso) {
+      onShowFeedback(`Erro ao atualizar estado do alerta no servidor: ${res.message || 'Falha ao persistir.'}`);
+      return;
+    }
+    onShowFeedback('Estado do aviso de urgência atualizado no portal.');
   };
 
-  const handleDeleteAlert = (id: string) => {
+  const handleDeleteAlert = async (id: string) => {
     if (window.confirm('Tem a certeza que deseja eliminar este alerta de urgência?')) {
       const updated = alertsList.filter(a => a.id !== id);
       setAlertsList(updated);
-      saveAlertsList(updated);
-      onShowFeedback('Alerta de urgência removido.');
+      const res = await saveAlertsList(updated);
+      if (!res.sucesso) {
+        onShowFeedback(`Erro ao eliminar alerta no servidor: ${res.message || 'Falha ao persistir.'}`);
+        return;
+      }
+      onShowFeedback('Alerta de urgência removido do portal público.');
     }
   };
 
-  const handleGlobalSave = (e?: React.FormEvent) => {
+  const handleGlobalSave = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (activeSubTab === 'direcao') {
-      saveAdministrationData(adminOrg);
-      onShowFeedback('Informações do Órgão de Direção guardadas com sucesso!');
+      const res = await saveAdministrationData(adminOrg);
+      onShowFeedback(res.sucesso ? 'Informações do Órgão de Direção guardadas na base de dados!' : `Erro ao guardar Órgão de Direção: ${res.message || ''}`);
     } else if (activeSubTab === 'geral') {
-      saveContactosData(contactosState);
-      onShowFeedback('Contactos e dados institucionais guardados com sucesso!');
+      const res = await saveContactosData({
+        ...contactosState,
+        logoUrl: logoUrl.trim() || '/logo-cacuaco.png',
+        heroBannerUrl: heroImgUrl.trim()
+      });
+      onShowFeedback(res.sucesso ? 'Contactos e dados institucionais guardados na base de dados!' : `Erro ao guardar Contactos: ${res.message || ''}`);
     } else if (activeSubTab === 'sobre') {
-      saveSobreData(sobreData);
-      onShowFeedback('Conteúdo da página "Sobre" guardado com sucesso!');
+      const res = await saveSobreData(sobreData);
+      onShowFeedback(res.sucesso ? 'Conteúdo da página "Sobre" guardado na base de dados!' : `Erro ao guardar "Sobre": ${res.message || ''}`);
     } else if (activeSubTab === 'urgencias') {
-      saveAlertsList(alertsList);
-      onShowFeedback('Alertas guardados com sucesso!');
+      const res = await saveAlertsList(alertsList);
+      onShowFeedback(res.sucesso ? 'Alertas guardados na base de dados!' : `Erro ao guardar Alertas: ${res.message || ''}`);
     } else if (activeSubTab === 'estatisticas') {
       handleRefreshStats();
       onShowFeedback('Dados estatísticos atualizados com sucesso!');
     } else if (activeSubTab === 'editorial') {
-      saveEditorialSettings(editorialSettings);
-      onShowFeedback('Política editorial guardada com sucesso!');
+      const res = await saveEditorialSettings(editorialSettings);
+      onShowFeedback(res.sucesso ? 'Política editorial guardada na base de dados!' : `Erro ao guardar Política Editorial: ${res.message || ''}`);
     }
   };
 
+  const SECTION_META: Record<typeof activeSubTab, { title: string; subtitle: string; showSave?: boolean }> = {
+    direcao: {
+      title: 'Órgão de Direção Municipal',
+      subtitle: 'Titular do Executivo, equipa adjunta e fotografias oficiais.',
+      showSave: true
+    },
+    geral: {
+      title: 'Contactos, Rodapé & Sede',
+      subtitle: 'Logótipo, telefones, correio institucional e localização da sede.',
+      showSave: true
+    },
+    sobre: {
+      title: 'Sobre o Município',
+      subtitle: 'História, missão institucional e distritos urbanos de Cacuaco.',
+      showSave: true
+    },
+    urgencias: {
+      title: 'Alertas & Urgências do Portal',
+      subtitle: 'Avisos prioritários exibidos no topo e na página inicial.',
+      showSave: false
+    },
+    estatisticas: {
+      title: 'Dados & Estatísticas',
+      subtitle: 'Indicadores dinâmicos sincronizados com escolas, unidades de saúde e serviços.',
+      showSave: false
+    },
+    editorial: {
+      title: 'Política Editorial & Notificações SMS',
+      subtitle: 'Moderação prévia do Gabinete de Imprensa, categorias e alertas por SMS.',
+      showSave: true
+    }
+  };
+  const currentSection = SECTION_META[activeSubTab];
+
   return (
-    <div className="space-y-4 animate-in fade-in duration-200">
+    <div className="space-y-4 sm:space-y-5 animate-in fade-in duration-200 min-w-0">
       
-      {/* Header com Título, Botão Guardar e Abas de Navegação */}
-      <div className="bg-white p-4 sm:p-5 border border-slate-200 rounded-xl shadow-xs space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm sm:text-base font-bold text-slate-900 uppercase tracking-wide">
-            Gestão de Conteúdos & Institucional
+      {/* Cabeçalho simples da sub-secção selecionada no menu lateral */}
+      <div className="bg-white p-4 sm:p-5 border border-slate-200 rounded-xl shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight">
+            {currentSection.title}
           </h3>
+          <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+            {currentSection.subtitle}
+          </p>
+        </div>
+        {currentSection.showSave && (
           <button
             type="button"
             onClick={handleGlobalSave}
-            className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs"
+            className="w-full sm:w-auto px-4 py-2 bg-[#1054A3] hover:bg-blue-700 text-white font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs shrink-0 whitespace-nowrap"
           >
             <Save className="w-3.5 h-3.5" />
-            <span>Guardar</span>
+            <span>Guardar Alterações</span>
           </button>
-        </div>
-
-        {/* Abas Padronizadas: Neutras, tom plano (bg-slate-100), destaque ativo escuro */}
-        <div className="flex flex-wrap gap-1.5 sm:gap-2 border-t border-slate-100 pt-3">
-          {[
-            { id: 'direcao', label: 'Órgão de Direção' },
-            { id: 'geral', label: 'Contactos' },
-            { id: 'sobre', label: 'Sobre' },
-            { id: 'urgencias', label: 'Alertas' },
-            { id: 'estatisticas', label: 'Dados' },
-            { id: 'editorial', label: 'Política Editorial' }
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveSubTab(tab.id as any)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                activeSubTab === tab.id
-                  ? 'bg-slate-900 text-white shadow-xs font-semibold'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200 hover:text-slate-900'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        )}
       </div>
 
       {/* ========================================================================= */}
@@ -871,7 +982,7 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
 
                 <div className="pt-2 flex flex-col sm:flex-row gap-2">
                   <a 
-                    href="/" 
+                    href="#/" 
                     target="_blank" 
                     rel="noreferrer"
                     className="w-full py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all text-center"
@@ -966,7 +1077,7 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
                 <div className="w-14 h-14 rounded-lg bg-slate-100 overflow-hidden shrink-0 border border-slate-200 flex items-center justify-center">
                   {adminOrg.administradorPrincipal.photo ? (
                     <img 
-                      src={adminOrg.administradorPrincipal.photo} 
+                      src={resolvePortalAssetUrl(adminOrg.administradorPrincipal.photo)} 
                       alt={adminOrg.administradorPrincipal.name} 
                       className="w-full h-full object-cover"
                     />
@@ -992,7 +1103,7 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
                   </button>
                   <span className="text-xs text-slate-400 font-mono">(600×600)</span>
 
-                  {adminOrg.administradorPrincipal.photo !== '/fernando_francisco_joao.jpg' && (
+                  {adminOrg.administradorPrincipal.photo && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1000,14 +1111,14 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
                           ...prev,
                           administradorPrincipal: {
                             ...prev.administradorPrincipal,
-                            photo: '/fernando_francisco_joao.jpg'
+                            photo: ''
                           }
                         }));
-                        onShowFeedback('Fotografia oficial restaurada.');
+                        onShowFeedback('Fotografia removida.');
                       }}
                       className="text-xs text-slate-500 hover:text-slate-800 underline cursor-pointer ml-1"
                     >
-                      Restaurar Foto Oficial
+                      Remover Fotografia
                     </button>
                   )}
                 </div>
@@ -1112,7 +1223,7 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-10 h-10 rounded-lg bg-slate-100 overflow-hidden shrink-0 border border-slate-200 flex items-center justify-center">
                       {adj.photo ? (
-                        <img src={adj.photo} alt={adj.name} className="w-full h-full object-cover" />
+                        <img src={resolvePortalAssetUrl(adj.photo)} alt={adj.name} className="w-full h-full object-cover" />
                       ) : (
                         <User className="w-5 h-5 text-slate-400" />
                       )}
@@ -1634,92 +1745,74 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
       )}
 
       {/* ========================================================================= */}
-      {/* ABA 6: POLÍTICA EDITORIAL & ALERTAS SMS (MANDATO DE CONTEÚDO) */}
+      {/* ABA 6: POLÍTICA EDITORIAL & ALERTAS SMS (LAYOUT SIMPLIFICADO E MOBILE) */}
       {/* ========================================================================= */}
       {activeSubTab === 'editorial' && (
-        <form onSubmit={handleSaveEditorialSettings} className="space-y-6">
-          {/* HEADER DO MANDATO */}
-          <div className="bg-gradient-to-r from-[#1054A3] via-[#154689] to-indigo-900 rounded-2xl p-6 text-white shadow-md relative overflow-hidden">
-            <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="space-y-1 max-w-2xl">
-                <div className="flex items-center gap-2">
-                  <span className="bg-amber-400 text-slate-950 text-[10px] font-black uppercase px-2 py-0.5 rounded-full">
-                    Gabinete de Imprensa & Comunicação
-                  </span>
-                  <span className="text-xs text-blue-200 font-medium">Nível 7 — Mandante Geral de Conteúdo</span>
-                </div>
-                <h3 className="text-xl font-black tracking-tight flex items-center gap-2">
-                  <span>Política Editorial, Moderação & Notificações SMS</span>
-                </h3>
-                <p className="text-xs text-blue-100/90 leading-relaxed">
-                  O Administrador da Plataforma Digital é a autoridade máxima de curadoria do portal. Nenhum operador ou gestor de direção publica diretamente sem a sua prévia aprovação oficial.
-                </p>
+        <form onSubmit={handleSaveEditorialSettings} className="space-y-4 sm:space-y-5">
+          {/* Resumo simples do Gabinete de Imprensa (sem bloco azul pesado) */}
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-medium">
+                <span className="text-[#1054A3] font-semibold">Gabinete de Imprensa & Comunicação</span>
+                <span aria-hidden="true">·</span>
+                <span>Curadoria do Portal</span>
               </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs rounded-xl shadow-md flex items-center gap-2 transition-all cursor-pointer"
-                >
-                  <Save className="w-4 h-4" />
-                  <span>Guardar Configurações Editoriais</span>
-                </button>
-              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Toda a publicação submetida por operadores ou direções passa pela aprovação editorial do Administrador da Plataforma Digital antes de surgir no portal.
+              </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* COLUNA ESQUERDA: REGRAS E SMS */}
-            <div className="lg:col-span-7 space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
+            {/* COLUNA ESQUERDA: MODERAÇÃO E SMS */}
+            <div className="lg:col-span-7 space-y-4 sm:space-y-5">
               {/* BLOCO 1: REGRA DE APROVAÇÃO OBRIGATÓRIA */}
-              <div className="bg-white p-5 border border-slate-200 rounded-xl shadow-xs space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2">
-                    <ShieldCheck className="w-5 h-5 text-emerald-600" />
-                    <h4 className="text-xs font-black text-slate-900 uppercase tracking-wide">
-                      Regra de Aprovação Prévia Obrigatória
+              <div className="bg-white p-4 sm:p-5 border border-slate-200 rounded-xl space-y-4">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <h4 className="text-xs font-bold text-slate-900 tracking-wide">
+                      Regra de Aprovação Prévia
                     </h4>
                   </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    Moderação Ativa
+                  <span className="text-[11px] font-semibold text-emerald-700 shrink-0">
+                    {editorialSettings.aprovacaoObrigatoria ? 'Moderação ativa' : 'Publicação direta'}
                   </span>
                 </div>
 
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
-                  <label className="flex items-start gap-3 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={editorialSettings.aprovacaoObrigatoria}
-                      onChange={(e) => setEditorialSettings(prev => ({ ...prev, aprovacaoObrigatoria: e.target.checked }))}
-                      className="mt-1 w-4 h-4 text-[#1054A3] rounded border-slate-300 focus:ring-blue-500"
-                    />
-                    <div className="space-y-0.5">
-                      <p className="text-xs font-bold text-slate-900">
-                        Exigir aprovação do Administrador da Plataforma Digital para publicações de Operadores e Direções
-                      </p>
-                      <p className="text-[11px] text-slate-500 leading-relaxed">
-                        Quando ativo, todo conteúdo enviado por operadores ou gestores setoriais é retido em fila de espera (status "Em Revisão") e só entra em vigor no portal público após o clique em "Aprovar & Publicar" do Administrador da Plataforma Digital.
-                      </p>
-                    </div>
-                  </label>
-                </div>
+                <label className="flex items-start gap-3 cursor-pointer py-1">
+                  <input
+                    type="checkbox"
+                    checked={editorialSettings.aprovacaoObrigatoria}
+                    onChange={(e) => setEditorialSettings(prev => ({ ...prev, aprovacaoObrigatoria: e.target.checked }))}
+                    className="mt-0.5 w-4 h-4 text-[#1054A3] rounded border-slate-300 focus:ring-blue-500 shrink-0"
+                  />
+                  <div className="space-y-1 min-w-0">
+                    <span className="block text-xs font-semibold text-slate-900 leading-snug">
+                      Exigir aprovação prévia para publicações de Operadores e Direções
+                    </span>
+                    <span className="block text-[11px] text-slate-500 leading-relaxed">
+                      Quando ativo, conteúdos enviados ficam em revisão até serem aprovados e publicados no portal.
+                    </span>
+                  </div>
+                </label>
 
                 {/* DADOS DO MANDANTE */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-100">
+                  <div className="min-w-0">
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                       Responsável / Assinatura Editorial
                     </label>
                     <input
                       type="text"
                       value={editorialSettings.nomeMandanteConteudo}
                       onChange={(e) => setEditorialSettings(prev => ({ ...prev, nomeMandanteConteudo: e.target.value }))}
-                      placeholder="Ex: Diretor da Comunicação Social e Imprensa"
-                      className="w-full text-xs p-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-blue-600 focus:outline-none font-semibold"
+                      placeholder="Ex: Diretor de Comunicação Social"
+                      className="w-full text-xs p-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#1054A3] focus:outline-none font-medium"
                     />
                   </div>
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                  <div className="min-w-0">
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                       Cargo / Título Oficial
                     </label>
                     <input
@@ -1727,90 +1820,82 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
                       value={editorialSettings.cargoMandante}
                       onChange={(e) => setEditorialSettings(prev => ({ ...prev, cargoMandante: e.target.value }))}
                       placeholder="Ex: Administrador da Plataforma Digital"
-                      className="w-full text-xs p-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-blue-600 focus:outline-none"
+                      className="w-full text-xs p-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#1054A3] focus:outline-none"
                     />
                   </div>
                 </div>
               </div>
 
               {/* BLOCO 2: CANAIS DE NOTIFICAÇÃO SMS */}
-              <div className="bg-white p-5 border border-slate-200 rounded-xl shadow-xs space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2">
-                    <Smartphone className="w-5 h-5 text-[#1054A3]" />
-                    <h4 className="text-xs font-black text-slate-900 uppercase tracking-wide">
-                      Notificações por SMS & Alertas de Submissão
+              <div className="bg-white p-4 sm:p-5 border border-slate-200 rounded-xl space-y-4">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Smartphone className="w-4 h-4 text-[#1054A3] shrink-0" />
+                    <h4 className="text-xs font-bold text-slate-900 tracking-wide">
+                      Notificações SMS & Alertas de Submissão
                     </h4>
                   </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-[#1054A3] border border-blue-200">
-                    Canal SMS Integrado
+                  <span className="text-[11px] font-semibold text-[#1054A3] shrink-0">
+                    {editorialSettings.notificarSmsSubmissao ? 'Ativo' : 'Desativado'}
                   </span>
                 </div>
 
-                <div className="bg-blue-50/60 border border-blue-100 rounded-xl p-4 space-y-3">
-                  <label className="flex items-start gap-3 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={editorialSettings.notificarSmsSubmissao}
-                      onChange={(e) => setEditorialSettings(prev => ({ ...prev, notificarSmsSubmissao: e.target.checked }))}
-                      className="mt-1 w-4 h-4 text-[#1054A3] rounded border-slate-300 focus:ring-blue-500"
-                    />
-                    <div className="space-y-0.5">
-                      <p className="text-xs font-bold text-slate-900">
-                        Receber SMS / Notificação direta ao haver nova solicitação de publicação
-                      </p>
-                      <p className="text-[11px] text-slate-600 leading-relaxed">
-                        Sempre que um operador ou gestor de direção enviar uma pauta ou matéria, o sistema emite um SMS/alerta para o número oficial do Administrador da Plataforma Digital com o resumo do pedido.
-                      </p>
-                    </div>
-                  </label>
-                </div>
+                <label className="flex items-start gap-3 cursor-pointer py-1">
+                  <input
+                    type="checkbox"
+                    checked={editorialSettings.notificarSmsSubmissao}
+                    onChange={(e) => setEditorialSettings(prev => ({ ...prev, notificarSmsSubmissao: e.target.checked }))}
+                    className="mt-0.5 w-4 h-4 text-[#1054A3] rounded border-slate-300 focus:ring-blue-500 shrink-0"
+                  />
+                  <div className="space-y-1 min-w-0">
+                    <span className="block text-xs font-semibold text-slate-900 leading-snug">
+                      Receber notificação ao haver nova solicitação de publicação
+                    </span>
+                    <span className="block text-[11px] text-slate-500 leading-relaxed">
+                      Sempre que uma direção enviar uma pauta ou matéria, é emitido um alerta para o contacto oficial da redação.
+                    </span>
+                  </div>
+                </label>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
-                      Telemóvel do Administrador da Plataforma Digital (SMS)
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-100">
+                  <div className="min-w-0">
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Telemóvel do Administrador (SMS)
                     </label>
                     <input
                       type="text"
                       value={editorialSettings.telefoneSmsGestor}
                       onChange={(e) => setEditorialSettings(prev => ({ ...prev, telefoneSmsGestor: e.target.value }))}
                       placeholder="+244 923 884 102"
-                      className="w-full text-xs p-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-blue-600 focus:outline-none font-bold"
+                      className="w-full text-xs p-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#1054A3] focus:outline-none font-semibold tabular-nums"
                     />
-                    <p className="text-[10px] text-slate-500 mt-1">
-                      Número em Angola para alertas SMS da Redação.
-                    </p>
                   </div>
 
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
-                      E-mail Oficial da Redação / Gabinete de Imprensa
+                  <div className="min-w-0">
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      E-mail Oficial da Redação
                     </label>
                     <input
                       type="email"
                       value={editorialSettings.emailRedacao}
                       onChange={(e) => setEditorialSettings(prev => ({ ...prev, emailRedacao: e.target.value }))}
                       placeholder="imprensa@cacuaco.gov.ao"
-                      className="w-full text-xs p-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-blue-600 focus:outline-none"
+                      className="w-full text-xs p-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#1054A3] focus:outline-none"
                     />
-                    <p className="text-[10px] text-slate-500 mt-1">
-                      Canal institucional para recebimento formal de propostas.
-                    </p>
                   </div>
                 </div>
 
-                <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-2 border-t border-slate-100">
+                <div className="pt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-t border-slate-100">
                   <span className="text-[11px] text-slate-500">
-                    Deseja validar o funcionamento do canal de mensagens?
+                    Valide o funcionamento da central de notificações:
                   </span>
                   <button
                     type="button"
                     onClick={handleSendTestSms}
-                    className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-lg border border-slate-200 flex items-center gap-1.5 cursor-pointer"
+                    className="w-full sm:w-auto px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-lg border border-slate-200 flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
                   >
                     <Send className="w-3.5 h-3.5 text-[#1054A3]" />
-                    <span>Disparar SMS de Teste ao Administrador</span>
+                    <span>Testar Envio de SMS</span>
                   </button>
                 </div>
 
@@ -1824,37 +1909,38 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
             </div>
 
             {/* COLUNA DIREITA: CATEGORIAS E PRAZOS */}
-            <div className="lg:col-span-5 space-y-6">
+            <div className="lg:col-span-5 space-y-4 sm:space-y-5">
               {/* BLOCO 3: CATEGORIAS EDITORIAIS DO PORTAL */}
-              <div className="bg-white p-5 border border-slate-200 rounded-xl shadow-xs space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2">
-                    <Sliders className="w-5 h-5 text-[#1054A3]" />
-                    <h4 className="text-xs font-black text-slate-900 uppercase tracking-wide">
-                      Categorias Oficiais de Publicação
+              <div className="bg-white p-4 sm:p-5 border border-slate-200 rounded-xl space-y-4">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Sliders className="w-4 h-4 text-[#1054A3] shrink-0" />
+                    <h4 className="text-xs font-bold text-slate-900 tracking-wide">
+                      Categorias de Publicação
                     </h4>
                   </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600">
-                    {editorialSettings.categoriasAtivas.length} Ativas
+                  <span className="text-[11px] font-medium text-slate-500 tabular-nums shrink-0">
+                    {editorialSettings.categoriasAtivas.length} ativas
                   </span>
                 </div>
 
-                <p className="text-[11px] text-slate-500">
-                  Defina as categorias temáticas disponíveis para enquadrar as notícias e propostas submetidas pelas direções.
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Temas disponíveis para classificar notícias e propostas enviadas pelas direções.
                 </p>
 
                 <div className="flex flex-wrap gap-1.5">
                   {editorialSettings.categoriasAtivas.map((cat) => (
                     <span
                       key={cat}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-lg transition-all"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 hover:bg-slate-200/80 text-slate-800 text-xs font-medium rounded-lg transition-colors"
                     >
                       <span>{cat}</span>
                       <button
                         type="button"
                         onClick={() => handleRemoveCategoria(cat)}
-                        className="text-slate-400 hover:text-red-600 ml-1 cursor-pointer inline-flex items-center"
-                        title="Remover categoria"
+                        className="text-slate-400 hover:text-red-600 cursor-pointer inline-flex items-center"
+                        title={`Remover ${cat}`}
+                        aria-label={`Remover ${cat}`}
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -1862,19 +1948,19 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
                   ))}
                 </div>
 
-                <div className="flex gap-2 pt-2 border-t border-slate-100">
+                <div className="flex flex-col sm:flex-row gap-2 pt-3 border-t border-slate-100">
                   <input
                     type="text"
                     value={newCategoriaInput}
                     onChange={(e) => setNewCategoriaInput(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddCategoria(); } }}
-                    placeholder="Nova Categoria..."
-                    className="flex-1 text-xs p-2 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-blue-600 focus:outline-none"
+                    placeholder="Nova categoria..."
+                    className="flex-1 min-w-0 text-xs p-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#1054A3] focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={handleAddCategoria}
-                    className="px-3 py-2 bg-[#1054A3] hover:bg-blue-700 text-white text-xs font-bold rounded-lg cursor-pointer flex items-center gap-1"
+                    className="w-full sm:w-auto px-3.5 py-2.5 bg-[#1054A3] hover:bg-blue-700 text-white text-xs font-semibold rounded-lg cursor-pointer flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Adicionar</span>
@@ -1883,22 +1969,22 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
               </div>
 
               {/* BLOCO 4: PRAZOS DE EXIBIÇÃO E MENSAGENS PADRÃO */}
-              <div className="bg-white p-5 border border-slate-200 rounded-xl shadow-xs space-y-4">
+              <div className="bg-white p-4 sm:p-5 border border-slate-200 rounded-xl space-y-4">
                 <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-                  <Clock className="w-5 h-5 text-amber-500" />
-                  <h4 className="text-xs font-black text-slate-900 uppercase tracking-wide">
-                    Prazo Padrão de Permanência das Notícias
+                  <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                  <h4 className="text-xs font-bold text-slate-900 tracking-wide">
+                    Permanência & Respostas Padrão
                   </h4>
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
-                    Tempo de Destaque no Portal Antes de Arquivamento
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Tempo de destaque antes do arquivamento
                   </label>
                   <select
                     value={editorialSettings.prazoExibicaoPadraoHoras}
                     onChange={(e) => setEditorialSettings(prev => ({ ...prev, prazoExibicaoPadraoHoras: Number(e.target.value) }))}
-                    className="w-full text-xs p-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-blue-600 focus:outline-none font-bold"
+                    className="w-full text-xs p-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#1054A3] focus:outline-none font-semibold"
                   >
                     <option value={24}>24 Horas (1 Dia) — Pauta Urgente</option>
                     <option value={48}>48 Horas (2 Dias)</option>
@@ -1908,38 +1994,48 @@ export const AdminConfiguracoes: React.FC<AdminConfiguracoesProps> = ({
                     <option value={720}>30 Dias (1 Mês)</option>
                     <option value={1440}>60 Dias (2 Meses) — Grande Reportagem</option>
                   </select>
-                  <p className="text-[10px] text-slate-500 mt-1">
-                    Após este período, a notícia passa automaticamente a estado de arquivo histórico, abrindo vaga na cota de 20 notícias ativas do portal.
+                  <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
+                    Após este prazo, a notícia passa automaticamente para arquivo histórico.
                   </p>
                 </div>
 
-                <div className="pt-2 border-t border-slate-100 space-y-3">
+                <div className="pt-3 border-t border-slate-100 space-y-3">
                   <div>
-                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
-                      SMS Padrão ao Aprovar Publicação
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      SMS padrão ao aprovar publicação
                     </label>
                     <textarea
                       rows={2}
                       value={editorialSettings.mensagemPadraoAprovacao}
                       onChange={(e) => setEditorialSettings(prev => ({ ...prev, mensagemPadraoAprovacao: e.target.value }))}
-                      className="w-full text-xs p-2 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-blue-600 focus:outline-none"
+                      className="w-full text-xs p-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#1054A3] focus:outline-none"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
-                      SMS Padrão ao Devolver com Parecer
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      SMS padrão ao devolver com parecer
                     </label>
                     <textarea
                       rows={2}
                       value={editorialSettings.mensagemPadraoRejeicao}
                       onChange={(e) => setEditorialSettings(prev => ({ ...prev, mensagemPadraoRejeicao: e.target.value }))}
-                      className="w-full text-xs p-2 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-blue-600 focus:outline-none"
+                      className="w-full text-xs p-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#1054A3] focus:outline-none"
                     />
                   </div>
                 </div>
               </div>
             </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              className="w-full sm:w-auto px-5 py-2.5 bg-[#1054A3] hover:bg-blue-700 text-white font-semibold text-xs rounded-lg shadow-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              <span>Guardar Política Editorial</span>
+            </button>
           </div>
         </form>
       )}

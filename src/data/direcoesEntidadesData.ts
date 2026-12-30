@@ -355,746 +355,202 @@ export const DIRECAO_CONFIGS: Record<string, DirecaoConfig> = {
   }
 };
 
-// DADOS INICIAIS PRE-SEMINADOS POR DIREÇÃO (Ricos, realistas e específicos para Cacuaco)
+// Sem entidades predefinidas — apenas registos publicados dinamicamente
 export const INITIAL_DIRECAO_ENTIDADES: Record<string, DirecaoEntidade[]> = {
-  // 1. DESENVOLVIMENTO ECONÓMICO
-  promocao: [
-    {
-      id: 'prom-1',
-      dirId: 'promocao',
-      nome: 'Mercado Municipal do Kicolo',
-      categoria: 'mercado',
-      categoriaLabel: 'Mercado Municipal',
-      tipoGestao: 'publica',
-      distrito: 'Kicolo',
-      bairro: 'Kicolo Comercial',
-      rua: 'Estrada de Cacuaco / Kicolo',
-      responsavelNome: 'Mateus Francisco',
-      responsavelCargo: 'Administrador do Mercado',
-      telefone: '+244 923 100 400',
-      email: 'mercado.kicolo@cacuaco.gov.ao',
-      horario: '06:00 - 18:00 (Terça a Domingo)',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 1200, rotulo: 'Bancadas Ativas' },
-      indicadorSecundario: { valor: 45, rotulo: 'Fiscais / Operadores' },
-      servicos: ['Venda de Produtos Perecíveis', 'Vestuário e Calçados', 'Fiscalização Sanitária', 'Bancadas Padronizadas'],
-      infraestruturas: ['1200 Bancadas Cobertas', 'Balneários Públicos', 'Câmara Frigorífica', 'Parque de Cargas'],
-      detalhesTexto: 'Principal entreposto de abastecimento hortícola e bens alimentares de Cacuaco, servindo milhares de famílias diariamente.',
-      nifOuAlvara: 'ALV-MERC-2024-001'
-    },
-    {
-      id: 'prom-2',
-      dirId: 'promocao',
-      nome: 'Cantina e Refeitório Comunitário da Sede',
-      categoria: 'cantina',
-      categoriaLabel: 'Cantina / Refeitório',
-      tipoGestao: 'comparticipada',
-      distrito: 'Cacuaco Sede',
-      bairro: 'Vila Sede',
-      rua: 'Rua do Refeitório Municipal',
-      responsavelNome: 'Filomena Cardoso',
-      responsavelCargo: 'Gerente da Cantina',
-      telefone: '+244 912 334 500',
-      email: 'cantina.sede@cacuaco.gov.ao',
-      horario: '08:00 - 19:00',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 450, rotulo: 'Utentes Diários' },
-      indicadorSecundario: { valor: 12, rotulo: 'Trabalhadores' },
-      servicos: ['Venda de Alimentos de Cesta Básica', 'Refeições Económicas', 'Atendimento Comunitário'],
-      infraestruturas: ['Cozinha Industrial', 'Refeitório com 180 Lugares', 'Depósito Climatizado'],
-      detalhesTexto: 'Estabelecimento focado em bens de consumo essencial a preços tabelados para apoio às famílias locais.',
-      nifOuAlvara: 'NIF-5419082312'
-    },
-    {
-      id: 'prom-3',
-      dirId: 'promocao',
-      nome: 'Armazém Logístico de Insumos dos Mulenvos',
-      categoria: 'armazem',
-      categoriaLabel: 'Armazém / Depósito',
-      tipoGestao: 'publica',
-      distrito: 'Mulenvos',
-      bairro: 'Mulenvos Centro',
-      rua: 'Estrada das Oficinas, Km 14',
-      responsavelNome: 'Joaquim Neto',
-      responsavelCargo: 'Chefe de Logística',
-      telefone: '+244 923 881 990',
-      email: 'armazem.mulenvos@cacuaco.gov.ao',
-      horario: '07:30 - 16:30',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: '800 m²', rotulo: 'Área Coberta' },
-      indicadorSecundario: { valor: 8, rotulo: 'Operadores de Carga' },
-      servicos: ['Armazenamento de Bens Alimentares', 'Distribuição a Comerciantes', 'Controlo de Stocks Locais'],
-      infraestruturas: ['Nave Industrial Coberta', 'Docas de Carga e Descarga', 'Câmaras Frias'],
-      detalhesTexto: 'Armazém regulador de apoio ao comércio retalhista e cantinas nos distritos dos Mulenvos e Sequele.',
-      nifOuAlvara: 'ALV-ARM-2025-089'
-    },
-    {
-      id: 'prom-4',
-      dirId: 'promocao',
-      nome: 'Hipermercado e Lojas Candando Cacuaco',
-      categoria: 'loja',
-      categoriaLabel: 'Loja / Supermercado',
-      tipoGestao: 'privada',
-      distrito: 'Cacuaco Sede',
-      bairro: 'Bairro dos Pescadores',
-      rua: 'Estrada Nacional 100',
-      responsavelNome: 'Eng. Nelson Costa',
-      responsavelCargo: 'Diretor de Loja',
-      telefone: '+244 944 552 110',
-      email: 'contacto@candando-cacuaco.ao',
-      horario: '08:00 - 21:00 (Todos os dias)',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 85, rotulo: 'Postos de Emprego' },
-      indicadorSecundario: { valor: '2.500 m²', rotulo: 'Área Comercial' },
-      servicos: ['Supermercado Geral', 'Padaria e Pastelaria', 'Talho e Peixaria', 'Eletrodomésticos'],
-      infraestruturas: ['Estacionamento com 150 Lugares', 'Caixas Rápidas', 'Gerador de Emergência 500kVA'],
-      detalhesTexto: 'Grande superfície retalhista com alvará comercial regularizado e fornecimento de produtos nacionais.',
-      nifOuAlvara: 'ALV-COM-99820-2023'
-    },
-    {
-      id: 'prom-5',
-      dirId: 'promocao',
-      nome: 'Paróquia São João Baptista de Cacuaco',
-      categoria: 'igreja',
-      categoriaLabel: 'Igreja / Local de Culto',
-      tipoGestao: 'comunitaria',
-      distrito: 'Cacuaco Sede',
-      bairro: 'Vila Sede',
-      rua: 'Largo da Igreja Católica',
-      responsavelNome: 'Padre Adelino Gomes',
-      responsavelCargo: 'Pároco',
-      telefone: '+244 923 440 210',
-      email: 'paroquia.cacuaco@dioceseluanda.ao',
-      horario: 'Secretaria: 08:30 - 15:30',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 1800, rotulo: 'Membros Comunitários' },
-      indicadorSecundario: { valor: 4, rotulo: 'Projetos Sociais' },
-      servicos: ['Cultos Religiosos e Sacramentos', 'Apoio Social à Família', 'Alfabetização de Adultos', 'Distribuição de Alimentos'],
-      infraestruturas: ['Templo Paroquial (800 lugares)', 'Salão Comunitário', 'Centro Social Paroquial'],
-      detalhesTexto: 'Instituição religiosa histórica em Cacuaco com amplo envolvimento nas ações comunitárias e apoio aos jovens.',
-      nifOuAlvara: 'REG-REL-CAC-1972'
-    },
-    {
-      id: 'prom-6',
-      dirId: 'promocao',
-      nome: 'Restaurante e Esplanada Mar e Sol',
-      categoria: 'restaurante',
-      categoriaLabel: 'Restaurante / Lanchonete',
-      tipoGestao: 'privada',
-      distrito: 'Cacuaco Sede',
-      bairro: 'Orla Costeira',
-      rua: 'Marginal da Praia de Cacuaco',
-      responsavelNome: 'Dra. Isabel Quaresma',
-      responsavelCargo: 'Proprietária',
-      telefone: '+244 912 600 788',
-      email: 'reservas@maresol-cacuaco.ao',
-      horario: '11:00 - 23:00 (Terça a Domingo)',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 120, rotulo: 'Lugares Sentados' },
-      indicadorSecundario: { valor: 16, rotulo: 'Funcionários' },
-      servicos: ['Gastronomia Típica Angolana', 'Peixe Fresco da Baía', 'Eventos e Confraternizações'],
-      infraestruturas: ['Esplanada Vista-Mar', 'Cozinha Homologada', 'Parque de Estacionamento'],
-      detalhesTexto: 'Restaurante tradicional de gastronomia costeira, promovendo a cultura e turismo gastronómico de Cacuaco.',
-      nifOuAlvara: 'ALV-REST-2024-041'
-    }
-  ],
+  promocao: [],
+  social: [],
+  transportes: [],
+  cultura: [],
+  energia: [],
+  infraestruturas: [],
+  agricultura: [],
+  fiscalizacao: []
+};
 
-  // 2. AÇÃO SOCIAL
-  social: [
-    {
-      id: 'soc-1',
-      dirId: 'social',
-      nome: 'Centro de Acolhimento e Orfanato Lar da Esperança',
-      categoria: 'orfanato',
-      categoriaLabel: 'Orfanato / Centro de Acolhimento',
-      tipoGestao: 'comparticipada',
-      distrito: 'Cacuaco Sede',
-      bairro: 'Bairro Belo Monte',
-      rua: 'Rua da Fraternidade, nº 42',
-      responsavelNome: 'Madre Margarida de Sousa',
-      responsavelCargo: 'Diretora do Lar',
-      telefone: '+244 923 112 334',
-      email: 'orfanato.esperanca@cacuaco.gov.ao',
-      horario: 'Permanente 24h',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 85, rotulo: 'Crianças Acolhidas' },
-      indicadorSecundario: { valor: 18, rotulo: 'Educadores / Monitores' },
-      servicos: ['Acolhimento Residencial', 'Alimentação e Nutrição', 'Acompanhamento Escolar', 'Apoio Psicológico'],
-      infraestruturas: ['4 Dormitórios Climatizados', 'Refeitório Comunitário', 'Biblioteca Infantil', 'Campo de Recreio'],
-      detalhesTexto: 'Instituição que acolhe crianças em situação de vulnerabilidade e orfandade com apoio da Administração Municipal.',
-      nifOuAlvara: 'REG-MAS-2023-019'
-    },
-    {
-      id: 'soc-2',
-      dirId: 'social',
-      nome: 'Lar de Apoio à Terceira Idade Viver com Dignidade',
-      categoria: 'lar',
-      categoriaLabel: 'Lar da Terceira Idade',
-      tipoGestao: 'publica',
-      distrito: 'Mulenvos',
-      bairro: 'Mulenvos de Baixo',
-      rua: 'Rua dos Anciãos',
-      responsavelNome: 'Dra. Celeste Muondo',
-      responsavelCargo: 'Coordenadora Social',
-      telefone: '+244 912 770 889',
-      email: 'lar.idosos@cacuaco.gov.ao',
-      horario: 'Permanente 24h',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 45, rotulo: 'Idosos Residentes' },
-      indicadorSecundario: { valor: 14, rotulo: 'Cuidadores de Saúde' },
-      servicos: ['Alojamento e Alimentação Adaptada', 'Acompanhamento Geriátrico', 'Atividades Ocupacionais e Fisioterapia'],
-      infraestruturas: ['Enfermaria de Suporte', 'Sala de Convívio com TV', 'Jardim de Lazer Terapêutico'],
-      detalhesTexto: 'Unidade pública dedicada à proteção integral e dignidade dos cidadãos seniores desprovidos de suporte familiar.',
-      nifOuAlvara: 'PUB-SOC-2024-002'
-    },
-    {
-      id: 'soc-3',
-      dirId: 'social',
-      nome: 'Centro de Apoio à Família e Mulher Vulnerável do Kicolo',
-      categoria: 'centro_apoio',
-      categoriaLabel: 'Centro de Apoio Social',
-      tipoGestao: 'publica',
-      distrito: 'Kicolo',
-      bairro: 'Kicolo Centro',
-      rua: 'Travessa da Cidadania',
-      responsavelNome: 'Dr. Bento Candimba',
-      responsavelCargo: 'Assistente Social Chefe',
-      telefone: '+244 931 445 660',
-      email: 'apoio.familia@cacuaco.gov.ao',
-      horario: '08:00 - 16:00',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 320, rotulo: 'Famílias Acompanhadas' },
-      indicadorSecundario: { valor: 6, rotulo: 'Assistentes Sociais' },
-      servicos: ['Encaminhamento para Programas Sociais (Kwenda)', 'Mediação Familiar', 'Formação em Artes e Ofícios'],
-      infraestruturas: ['Gabinete de Atendimento Confidencial', 'Sala de Formação de Costura', 'Espaço Criança'],
-      detalhesTexto: 'Espaço de escuta ativa e inclusão produtiva de chefes de família no município de Cacuaco.',
-      nifOuAlvara: 'PUB-SOC-2023-011'
-    }
-  ],
+export const getDefaultDirectorPhoto = (_index = 0): string => {
+  return '';
+};
 
-  // 3. TRANSPORTES E MOBILIDADE
-  transportes: [
-    {
-      id: 'trans-1',
-      dirId: 'transportes',
-      nome: 'Terminal Rodoviário Intermunicipal de Cacuaco Sede',
-      categoria: 'terminal',
-      categoriaLabel: 'Terminal Rodoviário',
-      tipoGestao: 'publica',
-      distrito: 'Cacuaco Sede',
-      bairro: 'Vila Sede',
-      rua: 'Largo da Estação Rodoviária',
-      responsavelNome: 'Inspetor Carlos Panzo',
-      responsavelCargo: 'Diretor do Terminal',
-      telefone: '+244 923 700 810',
-      email: 'terminal.sede@cacuaco.gov.ao',
-      horario: '05:00 - 22:00',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 24, rotulo: 'Cais de Embarque' },
-      indicadorSecundario: { valor: 180, rotulo: 'Viagens Diárias' },
-      servicos: ['Embarque e Desembarque Coletivo', 'Bilheteira Integrada', 'Fiscalização de Tacógrafos e Lotação'],
-      infraestruturas: ['Plataformas Cobertas', 'Sala de Espera Climatizada', 'Posto Policial Municipal', 'Sanitários Públicos'],
-      detalhesTexto: 'Nó central de mobilidade ligando Cacuaco a Luanda, Viana, Cazenga e províncias a norte.'
-    },
-    {
-      id: 'trans-2',
-      dirId: 'transportes',
-      nome: 'Praça Central de Táxis dos Mulenvos',
-      categoria: 'taxi',
-      categoriaLabel: 'Praça de Táxi / Candongueiro',
-      tipoGestao: 'comparticipada',
-      distrito: 'Mulenvos',
-      bairro: 'Mulenvos de Baixo',
-      rua: 'Rotunda dos Mulenvos',
-      responsavelNome: 'Sr. António Domingos (Té-Té)',
-      responsavelCargo: 'Delegado da Associação de Táxis',
-      telefone: '+244 912 400 900',
-      email: 'praca.mulenvos@cacuaco.gov.ao',
-      horario: '05:30 - 21:00',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 140, rotulo: 'Viaturas Cadastradas' },
-      indicadorSecundario: { valor: 5, rotulo: 'Linhas Ativas' },
-      servicos: ['Embarque Ordenado de Passageiros', 'Controlo de Tarifas Tabeladas', 'Inspeção Visual de Segurança'],
-      infraestruturas: ['Baias de Paragem Pintadas', 'Abrigo para Passageiros', 'Posto de Apoio ao Condutor'],
-      detalhesTexto: 'Praça devidamente legalizada pela Direção dos Transportes para evitar congestionamentos na via principal.',
-      nifOuAlvara: 'PRAC-TAX-2024-08'
-    },
-    {
-      id: 'trans-3',
-      dirId: 'transportes',
-      nome: 'Paragem Regulada do Desvio da Cimangola',
-      categoria: 'paragem',
-      categoriaLabel: 'Paragem Oficial',
-      tipoGestao: 'publica',
-      distrito: 'Kicolo',
-      bairro: 'Cimangola',
-      rua: 'Estrada de Cacuaco, Km 9',
-      responsavelNome: 'Fiscal Pedro Manuel',
-      responsavelCargo: 'Fiscal de Paragem',
-      telefone: '+244 933 211 445',
-      horario: '05:00 - 22:30',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 8500, rotulo: 'Passageiros / Dia' },
-      indicadorSecundario: { valor: 12, rotulo: 'Rotas Concorrentes' },
-      servicos: ['Paragem Segura para Autocarros TCUL e Macom', 'Apeadeiro de Candongueiros', 'Passadeira de Peões'],
-      infraestruturas: ['Pala Coberta Metálica', 'Bancos de Betão', 'Iluminação LED com Painel Solar'],
-      detalhesTexto: 'Ponto neurálgico de trânsito pedonal e troca de transportes de alta afluência comunitária.',
-      nifOuAlvara: 'PAR-REG-2025-03'
-    }
-  ],
+export const getDefaultDirecaoPhotos = (_categoria: string, _dirId?: string): [string, string, string] => {
+  return ['', '', ''];
+};
 
-  // 4. CULTURA, TURISMO, JUVENTUDE E DESPORTOS
-  cultura: [
-    {
-      id: 'cul-1',
-      dirId: 'cultura',
-      nome: 'Centro Cultural Municipal e Biblioteca Agostinho Neto',
-      categoria: 'centro_cultural',
-      categoriaLabel: 'Centro Cultural / Biblioteca',
-      tipoGestao: 'publica',
-      distrito: 'Cacuaco Sede',
-      bairro: 'Vila Sede',
-      rua: 'Avenida da Cultura',
-      responsavelNome: 'Prof. Garcia Sebastião',
-      responsavelCargo: 'Diretor do Centro',
-      telefone: '+244 923 889 001',
-      email: 'cultura.biblioteca@cacuaco.gov.ao',
-      horario: '08:00 - 17:30',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 350, rotulo: 'Lugares no Auditório' },
-      indicadorSecundario: { valor: 5200, rotulo: 'Livros Catalogados' },
-      servicos: ['Espetáculos de Teatro e Dança Tradicional', 'Sala de Leitura e Computadores', 'Exposições de Artes Plásticas'],
-      infraestruturas: ['Auditório com Som e Luz', 'Sala de Estudos Infanto-Juvenil', 'Galeria de Arte Municipal'],
-      detalhesTexto: 'Polo agregador da vida artística e cultural dos jovens e coletividades artísticas de Cacuaco.',
-      nifOuAlvara: 'CUL-PUB-2023-01'
-    },
-    {
-      id: 'cul-2',
-      dirId: 'cultura',
-      nome: 'Campo Polidesportivo e Clube dos Jovens do Sequele',
-      categoria: 'campo',
-      categoriaLabel: 'Campo / Polidesportivo',
-      tipoGestao: 'publica',
-      distrito: 'Sequele',
-      bairro: 'Centralidade do Sequele',
-      rua: 'Zona Desportiva dos Blocos B',
-      responsavelNome: 'Técnico Daniel Cambuta',
-      responsavelCargo: 'Gestor do Polidesportivo',
-      telefone: '+244 912 550 440',
-      email: 'desporto.sequele@cacuaco.gov.ao',
-      horario: '06:00 - 21:00',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 600, rotulo: 'Atletas Semanais' },
-      indicadorSecundario: { valor: 8, rotulo: 'Escalões de Formação' },
-      servicos: ['Futebol de Salão e Basquetebol', 'Ginástica Comunitária para Idosos', 'Torneios Interbairros'],
-      infraestruturas: ['Piso Sintético com Marcação Oficial', 'Tabelas de Basquetebol', 'Balneários com Água Quente', 'Bancada para 400 espetadores'],
-      detalhesTexto: 'Espaço de fomento à saúde física, inclusão de jovens e prevenção do sedentarismo.',
-      nifOuAlvara: 'DESP-POL-2024-12'
-    },
-    {
-      id: 'cul-3',
-      dirId: 'cultura',
-      nome: 'Complexo Histórico e Miradouro da Praia de Cacuaco',
-      categoria: 'turismo',
-      categoriaLabel: 'Espaço Turístico',
-      tipoGestao: 'publica',
-      distrito: 'Cacuaco Sede',
-      bairro: 'Bairro dos Pescadores',
-      rua: 'Marginal Histórica',
-      responsavelNome: 'Dra. Luísa Matamba',
-      responsavelCargo: 'Curadora Turística',
-      telefone: '+244 923 102 998',
-      email: 'turismo@cacuaco.gov.ao',
-      horario: 'Aberto ao público 24h',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: '1.2 km', rotulo: 'Extensão da Orla' },
-      indicadorSecundario: { valor: 3, rotulo: 'Monumentos Históricos' },
-      servicos: ['Passeios Turísticos e Fotografia', 'Visitas Guiadas a Escolas', 'Feira de Artesanato aos Sábados'],
-      infraestruturas: ['Passadiço em Madeira', 'Posto de Informação Turística', 'Iluminação Cénica Noturna'],
-      detalhesTexto: 'Local de elevado valor histórico marítimo e pesqueiro, ponto de atração de visitantes a Cacuaco.',
-      nifOuAlvara: 'TUR-MON-2023-04'
-    }
-  ],
+import {
+  apiListarInstituicoes,
+  apiCriarInstituicao,
+  apiEditarInstituicao,
+  apiEliminarInstituicao
+} from '../services/apiConfig';
+import { normalizeTextToken } from '../services/phpContracts';
 
-  // 5. ENERGIA E ÁGUAS
-  energia: [
-    {
-      id: 'ene-1',
-      dirId: 'energia',
-      nome: 'Chafariz Comunitário Modelo nº 14 dos Mulenvos',
-      categoria: 'chafariz',
-      categoriaLabel: 'Chafariz Público',
-      tipoGestao: 'publica',
-      distrito: 'Mulenvos',
-      bairro: 'Mulenvos de Cima',
-      rua: 'Rua do Tanque de Água',
-      responsavelNome: 'Operador Ambrósio Dinis',
-      responsavelCargo: 'Zelador do Chafariz',
-      telefone: '+244 923 661 229',
-      horario: '06:30 - 11:30 | 15:00 - 18:30',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 8, rotulo: 'Torneiras de Abastecimento' },
-      indicadorSecundario: { valor: 450, rotulo: 'Famílias Beneficiadas' },
-      servicos: ['Distribuição de Água Tratada', 'Controlo de Higienização de Recipientes', 'Registo de Consumo Diário'],
-      infraestruturas: ['Tanque de Acumulação 20.000 Litros', 'Sistema Clorador Automático', 'Pavimento Cimentado com Escoamento'],
-      detalhesTexto: 'Ponto vital de abastecimento regular de água canalizada supervisionado em conjunto com a EPAL.',
-      nifOuAlvara: 'AGU-CHAF-2024-014'
-    },
-    {
-      id: 'ene-2',
-      dirId: 'energia',
-      nome: 'Furo Artesiano e Centro de Distribuição da Funda',
-      categoria: 'furo',
-      categoriaLabel: 'Furo de Água / Sistema Isolado',
-      tipoGestao: 'publica',
-      distrito: 'Funda',
-      bairro: 'Funda Sede',
-      rua: 'Estrada do Quilómetro 30',
-      responsavelNome: 'Eng. Maurício Ginga',
-      responsavelCargo: 'Técnico de Recursos Hídricos',
-      telefone: '+244 912 880 771',
-      email: 'funda.aguas@cacuaco.gov.ao',
-      horario: '06:00 - 18:00',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: '65 m³/h', rotulo: 'Caudal de Extração' },
-      indicadorSecundario: { valor: 120, rotulo: 'Profundidade do Furo (m)' },
-      servicos: ['Captação de Água Subterrânea Doce', 'Tratamento por Filtros de Areia', 'Abastecimento a Camiões Cisterna e Chafarizes'],
-      infraestruturas: ['Bomba Submersível Trifásica', 'Gerador Auxiliar de 60kVA', 'Reservatório Metálico Elevado 50.000L'],
-      detalhesTexto: 'Infraestrutura estratégica para garantir água limpa à zona rural e aos agricultores da Funda.',
-      nifOuAlvara: 'AGU-FUR-2023-08'
-    },
-    {
-      id: 'ene-3',
-      dirId: 'energia',
-      nome: 'Posto de Transformação e Iluminação da Via Expressa (PT-08)',
-      categoria: 'energia',
-      categoriaLabel: 'Posto de Energia / Iluminação',
-      tipoGestao: 'publica',
-      distrito: 'Cacuaco Sede',
-      bairro: 'Belo Monte Sul',
-      rua: 'Corredor da Via Expressa Cacuaco-Viana',
-      responsavelNome: 'Eng. Alberto Simão',
-      responsavelCargo: 'Chefe de Manutenção Elétrica',
-      telefone: '+244 931 990 112',
-      email: 'iluminacao@cacuaco.gov.ao',
-      horario: 'Monitorização Contínua 24h',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: '630 kVA', rotulo: 'Capacidade do PT' },
-      indicadorSecundario: { valor: 120, rotulo: 'Candeeiros LED Alimentados' },
-      servicos: ['Iluminação Pública Noturna', 'Redução de Acidentes e Aumento de Segurança', 'Alimentação a Bairros Próximos'],
-      infraestruturas: ['Transformador Trifásico a Óleo', 'Quadro Geral de Baixa Tensão', 'Disjuntores Diferenciais Automáticos'],
-      detalhesTexto: 'Ponto elétrico articulado com a ENDE para garantia de circulação noturna segura dos munícipes.',
-      nifOuAlvara: 'ENE-PT-2024-88'
-    }
-  ],
+const direcaoEntidadesCache: Record<string, DirecaoEntidade[]> = {};
 
-  // 6. INFRAESTRUTURAS, ORDENAMENTO, HABITAÇÃO E AMBIENTE
-  infraestruturas: [
-    {
-      id: 'inf-1',
-      dirId: 'infraestruturas',
-      nome: 'Obra de Asfaltamento e Drenagem da Estrada do Kicolo',
-      categoria: 'obra',
-      categoriaLabel: 'Obra Pública em Curso',
-      tipoGestao: 'publica',
-      distrito: 'Kicolo',
-      bairro: 'Kicolo Norte',
-      rua: 'Eixo Viário Kicolo - Cacuaco Sede',
-      responsavelNome: 'Eng. Manuel Domingos',
-      responsavelCargo: 'Fiscal de Obra',
-      telefone: '+244 923 554 112',
-      email: 'obras.kicolo@cacuaco.gov.ao',
-      horario: '07:00 - 17:00 (Segunda a Sábado)',
-      status: 'Em Obra',
-      indicadorPrincipal: { valor: '4.8 km', rotulo: 'Extensão Viária' },
-      indicadorSecundario: { valor: '75%', rotulo: 'Execução Física' },
-      servicos: ['Terraplanagem e Pavimentação Asfáltica', 'Construção de Valas de Drenagem Cobertas', 'Passeios e Sinalização Horizontal'],
-      infraestruturas: ['Canteiro de Obras Ativo', 'Laboratório de Controlo de Solos', 'Sinalização Provisória de Desvios'],
-      detalhesTexto: 'Intervenção estruturante para eliminar inundações e facilitar a circulação de veículos de transporte coletivo.',
-      nifOuAlvara: 'OBR-PUB-2024-003'
-    },
-    {
-      id: 'inf-2',
-      dirId: 'infraestruturas',
-      nome: 'Parque Ecológico Urbano e Zona Verde da Centralidade do Sequele',
-      categoria: 'espaco_verde',
-      categoriaLabel: 'Espaço Verde / Jardim',
-      tipoGestao: 'publica',
-      distrito: 'Sequele',
-      bairro: 'Setor Verde do Sequele',
-      rua: 'Largo das Acácias',
-      responsavelNome: 'Engª. Paula Cassoma',
-      responsavelCargo: 'Gestora do Parque',
-      telefone: '+244 912 660 332',
-      email: 'ambiente.sequele@cacuaco.gov.ao',
-      horario: '06:00 - 20:00 (Diário)',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: '15.000 m²', rotulo: 'Área Verde Preservada' },
-      indicadorSecundario: { valor: 850, rotulo: 'Árvores Nativas Plantadas' },
-      servicos: ['Lazer e Recreação Familiar', 'Caminhadas ao Ar Livre', 'Educação Ambiental para Escolas'],
-      infraestruturas: ['Circuito Pedonal em Calçada', 'Bancos de Jardim', 'Papeleiras de Separação Seletiva', 'Sistema de Rega'],
-      detalhesTexto: 'Espaço verde pioneiro para promoção da qualidade do ar e convívio saudável da comunidade de Cacuaco.',
-      nifOuAlvara: 'AMB-PARQ-2023-01'
-    },
-    {
-      id: 'inf-3',
-      dirId: 'infraestruturas',
-      nome: 'Estação de Transbordo e Triagem de Resíduos Sólidos da Sede',
-      categoria: 'saneamento',
-      categoriaLabel: 'Estação de Saneamento',
-      tipoGestao: 'publica',
-      distrito: 'Cacuaco Sede',
-      bairro: 'Zona de Expansão Norte',
-      rua: 'Acesso à Antiga Lixeira',
-      responsavelNome: 'Sr. Fernando Kituxi',
-      responsavelCargo: 'Superintendente de Limpeza Urbana',
-      telefone: '+244 933 441 229',
-      email: 'saneamento@cacuaco.gov.ao',
-      horario: 'Operacional 24h',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: '180 Ton/Dia', rotulo: 'Capacidade de Tratamento' },
-      indicadorSecundario: { valor: 24, rotulo: 'Camiões Compactadores' },
-      servicos: ['Triagem de Materiais Recicláveis (Plástico e Metal)', 'Compactação para Aterro Sanitário', 'Lavagem e Desinfeção de Contentores'],
-      infraestruturas: ['Balança Rodoviária Eletrónica', 'Prensa Industrial de Resíduos', 'Tanque de Retenção de Chorume'],
-      detalhesTexto: 'Unidade essencial para erradicar focos de lixo nos bairros e garantir a salubridade pública.',
-      nifOuAlvara: 'SAN-EST-2024-05'
-    }
-  ],
-
-  // 7. AGRICULTURA, PECUÁRIA E PESCAS
-  agricultura: [
-    {
-      id: 'agr-1',
-      dirId: 'agricultura',
-      nome: 'Cooperativa Agropecuária União dos Camponeses da Funda',
-      categoria: 'cooperativa',
-      categoriaLabel: 'Cooperativa Agrícola',
-      tipoGestao: 'comunitaria',
-      distrito: 'Funda',
-      bairro: 'Funda Vale Verde',
-      rua: 'Estrada das Hortas Comunitárias',
-      responsavelNome: 'Soba Miguel Kassanje',
-      responsavelCargo: 'Presidente da Cooperativa',
-      telefone: '+244 923 998 776',
-      email: 'coop.funda@cacuaco.gov.ao',
-      horario: '06:00 - 16:30',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 220, rotulo: 'Camponeses Associados' },
-      indicadorSecundario: { valor: '180 ha', rotulo: 'Área Cultivada' },
-      servicos: ['Cultivo de Hortícolas (Tomate, Couve, Mandioca e Cebola)', 'Partilha de Tratores e Alfaias Agrícolas', 'Venda Direta aos Mercados de Luanda'],
-      infraestruturas: ['2 Tratores Agrícolas Comunitários', 'Armazém de Conservação de Sementes', 'Canal de Irrigação a partir do Rio Bengo'],
-      detalhesTexto: 'Maior polo cooperativo agrícola de Cacuaco, fornecedor vital de alimentos frescos ao mercado do Kicolo.',
-      nifOuAlvara: 'AGR-COOP-2023-004'
-    },
-    {
-      id: 'agr-2',
-      dirId: 'agricultura',
-      nome: 'Centro de Apoio à Pesca Artesanal da Baía de Cacuaco',
-      categoria: 'pesca',
-      categoriaLabel: 'Centro Pesqueiro / Desembarque',
-      tipoGestao: 'publica',
-      distrito: 'Cacuaco Sede',
-      bairro: 'Bairro dos Pescadores',
-      rua: 'Praia do Porto de Pesca',
-      responsavelNome: 'Mestre Pescador José Kimbamba',
-      responsavelCargo: 'Coordenador da Brigada Pesqueira',
-      telefone: '+244 912 110 558',
-      email: 'pescas.cacuaco@cacuaco.gov.ao',
-      horario: '04:30 - 17:00 (Todos os dias)',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 95, rotulo: 'Embarcações Cadastradas' },
-      indicadorSecundario: { valor: '8.5 Ton/Sem', rotulo: 'Pescado Desembarcado' },
-      servicos: ['Desembarque e Inspeção de Pescado', 'Fornecimento de Gelo Escamado', 'Apoio na Manutenção de Motores Fora-de-Borda'],
-      infraestruturas: ['Rampa de Varagem de Barcos', 'Fábrica de Gelo de 5 Ton/dia', 'Bancadas de Salga e Secagem'],
-      detalhesTexto: 'Ponto histórico e económico onde centenas de famílias tiram o seu sustento da faina marítima.',
-      nifOuAlvara: 'PESC-AP-2023-01'
-    },
-    {
-      id: 'agr-3',
-      dirId: 'agricultura',
-      nome: 'Fazenda Agroindustrial Kifangondo Verde',
-      categoria: 'fazenda',
-      categoriaLabel: 'Fazenda Agropecuária',
-      tipoGestao: 'privada',
-      distrito: 'Kicolo',
-      bairro: 'Kifangondo Agrícola',
-      rua: 'Estrada do Desvio do Rio Bengo',
-      responsavelNome: 'Dr. Rui Alentejano',
-      responsavelCargo: 'Diretor de Produção',
-      telefone: '+244 931 772 001',
-      email: 'kifangondo.verde@fazendas.ao',
-      horario: '07:00 - 17:00',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: '95 ha', rotulo: 'Área com Pivot de Rega' },
-      indicadorSecundario: { valor: 450, rotulo: 'Cabras e Ovelhas' },
-      servicos: ['Produção de Frutícolas (Banana e Papaia)', 'Criação de Pequenos Ruminantes', 'Distribuição a Redes de Hipermercados'],
-      infraestruturas: ['Pivots Centrais de Rega', 'Aprisco Climatizado', 'Câmara de Maturação de Banana'],
-      detalhesTexto: 'Unidade moderna agropecuária com alvará e boas práticas ambientais junto às margens do Bengo.',
-      nifOuAlvara: 'AGR-FAZ-2024-09'
-    }
-  ],
-
-  // 8. FISCALIZAÇÃO E SEGURANÇA COMUNITÁRIA
-  fiscalizacao: [
-    {
-      id: 'fisc-1',
-      dirId: 'fiscalizacao',
-      nome: 'Brigada de Fiscalização Comercial do Mercado do Kicolo',
-      categoria: 'estabelecimento',
-      categoriaLabel: 'Estabelecimentos / Atividade Comercial',
-      tipoGestao: 'publica',
-      distrito: 'Kicolo',
-      bairro: 'Kicolo Comercial',
-      rua: 'Perímetro do Mercado Municipal',
-      responsavelNome: 'Subinspetor David Kanza',
-      responsavelCargo: 'Chefe de Brigada',
-      telefone: '+244 923 440 998',
-      email: 'fisc.kicolo@cacuaco.gov.ao',
-      horario: '06:00 - 19:00',
-      status: 'Regularizado',
-      indicadorPrincipal: { valor: 380, rotulo: 'Comércios Vistoriados' },
-      indicadorSecundario: { valor: '92%', rotulo: 'Taxa de Conformidade' },
-      servicos: ['Verificação de Alvarás Comerciais e NIF', 'Controlo Sanitário de Alimentos Perecíveis', 'Combate a Venda Desordenada fora dos Mercados'],
-      infraestruturas: ['Viatura de Patrulhamento Operacional', 'Terminais de Registo Digital de Infrações'],
-      detalhesTexto: 'Fiscalização diária para assegurar que comerciantes operam em ambiente ordenado e limpo.',
-      nifOuAlvara: 'FISC-OP-2025-01'
-    },
-    {
-      id: 'fisc-2',
-      dirId: 'fiscalizacao',
-      nome: 'Gabinete de Controlo de Obras e Urbanismo dos Mulenvos',
-      categoria: 'obra',
-      categoriaLabel: 'Obra / Construção Fiscalizada',
-      tipoGestao: 'publica',
-      distrito: 'Mulenvos',
-      bairro: 'Mulenvos de Cima',
-      rua: 'Zona de Loteamento Urbano',
-      responsavelNome: 'Eng. Arquiteto Paulo Zau',
-      responsavelCargo: 'Fiscal de Construções Urbanas',
-      telefone: '+244 912 601 447',
-      email: 'fisc.obras@cacuaco.gov.ao',
-      horario: '08:00 - 16:30',
-      status: 'Regularizado',
-      indicadorPrincipal: { valor: 145, rotulo: 'Obras Auditadas' },
-      indicadorSecundario: { valor: 18, rotulo: 'Embargos Notificados' },
-      servicos: ['Inspeção de Licenças de Construção', 'Prevenção de Invasões e Ocupações Ilegais de Terrenos', 'Verificação de Alinhamentos e Recuos Obrigatórios'],
-      infraestruturas: ['Equipamento de Georreferenciação GPS', 'Arquivo de Licenças de Obra'],
-      detalhesTexto: 'Garante o respeito pelas normas do Plano Diretor Municipal e a segurança estrutural das habitações.',
-      nifOuAlvara: 'URB-FISC-2024-34'
-    },
-    {
-      id: 'fisc-3',
-      dirId: 'fiscalizacao',
-      nome: 'Núcleo Central de Tramitação de Processos e Posturas Municipais',
-      categoria: 'processo',
-      categoriaLabel: 'Processo / Auto Notificado',
-      tipoGestao: 'publica',
-      distrito: 'Cacuaco Sede',
-      bairro: 'Vila Sede',
-      rua: 'Gabinete de Fiscalização Municipal',
-      responsavelNome: 'Dr. Justino Bengue',
-      responsavelCargo: 'Instrutor de Processos Contravencionais',
-      telefone: '+244 931 112 559',
-      email: 'posturas@cacuaco.gov.ao',
-      horario: '08:00 - 15:30',
-      status: 'Ativo',
-      indicadorPrincipal: { valor: 85, rotulo: 'Processos Tramitados' },
-      indicadorSecundario: { valor: '88%', rotulo: 'Taxa de Regularização Voluntária' },
-      servicos: ['Audiência de Cidadãos Notificados', 'Instrução de Autos de Contravenção', 'Emissão de Guias de Pagamento de Coimas RUPE'],
-      infraestruturas: ['Gabinete de Mediação e Atendimento', 'Arquivo Geral de Autos Notificados'],
-      detalhesTexto: 'Canal transparente para cidadãos regularizarem pendências administrativas e licenças camarárias.',
-      nifOuAlvara: 'PROC-FISC-2025-09'
-    }
+function matchesDirId(inst: any, dirId: string): boolean {
+  const target = normalizeTextToken(dirId);
+  if (!target) return false;
+  const candidates = [
+    inst?.direcao_id,
+    inst?.direcao_codigo,
+    inst?.direcao_slug,
+    inst?.direcao_nome,
+    inst?.categoria,
+    inst?.area_setorial
   ]
-};
+    .map((v) => normalizeTextToken(v))
+    .filter(Boolean);
 
-// Funções de Leitura e Persistência no LocalStorage
-const getStorageKey = (dirId: string) => `cacuaco_direcao_entidades_${dirId}`;
+  const aliases: Record<string, string[]> = {
+    promocao: ['promocao', 'comercio', 'mercado', 'loja', 'cantina', 'armazem', 'dmpdei'],
+    transportes: ['transporte', 'transportes', 'paragem', 'terminal', 'rota', 'dmttm'],
+    agricultura: ['agricultura', 'cooperativa', 'fazenda', 'pesca', 'pecuaria', 'dmapp'],
+    social: ['social', 'acao_social', 'orfanato', 'lar', 'centro_apoio', 'dmasctjd'],
+    cultura: ['cultura', 'clube', 'campo', 'turismo', 'centro_juvenil', 'dmasctjd'],
+    energia: ['energia', 'agua', 'chafariz', 'furo', 'reservatorio', 'dmea'],
+    infraestruturas: ['infraestrutura', 'infraestruturas', 'obra', 'habitacao', 'saneamento', 'dmiuh'],
+    fiscalizacao: ['fiscalizacao', 'inspecao', 'dmf']
+  };
+  const group = aliases[target] || [target];
+  return candidates.some((c) => group.some((g) => c === g || c.includes(g)));
+}
 
-export const getDefaultDirectorPhoto = (index = 0): string => {
-  const directorPhotos = [
-    '/fernando_francisco_joao.jpg',
-    '/alcresia_cavala.jpg',
-    '/almeida_inacio.jpg',
-    '/evandro_paim.jpg',
-    '/adm_fernando_joao_1783077231745.jpg'
-  ];
-  const safeIdx = Math.abs(Math.floor(index)) % directorPhotos.length;
-  return directorPhotos[safeIdx];
-};
+function mapInstituicaoToDirecaoEntidade(inst: any, dirId: string): DirecaoEntidade {
+  const dirNome = inst?.director?.nome || inst?.responsavelNome || inst?.coordenadores?.[0]?.nome || '';
+  const dirCargo = inst?.director?.cargo || inst?.responsavelCargo || inst?.coordenadores?.[0]?.cargo || '';
+  const dirFoto = inst?.director?.fotoUrl || inst?.director?.foto || inst?.responsavelFoto || inst?.fotoUrl || '';
+  const imgs = Array.isArray(inst?.imagens) && inst.imagens.length > 0
+    ? inst.imagens
+    : (inst?.foto_url ? [inst.foto_url] : []);
 
-export const getDefaultDirecaoPhotos = (categoria: string, dirId?: string): [string, string, string] => {
-  const cat = (categoria || '').toLowerCase();
-  const dir = (dirId || '').toLowerCase();
+  return {
+    id: String(inst?.id ?? ''),
+    dirId,
+    nome: String(inst?.nome || ''),
+    categoria: String(inst?.categoria || 'outro'),
+    categoriaLabel: String(inst?.nivel_ensino_ou_especialidade || inst?.categoria || 'Entidade'),
+    tipoGestao: (inst?.tipo_gestao === 'publica' || inst?.tipo_gestao === 'privada' || inst?.tipo_gestao === 'comparticipada' || inst?.tipo_gestao === 'comunitaria')
+      ? inst.tipo_gestao
+      : 'publica',
+    distrito: String(inst?.localizacao?.distrito || inst?.distrito || 'Cacuaco Sede'),
+    bairro: String(inst?.localizacao?.bairro || inst?.bairro || 'Sede'),
+    rua: inst?.localizacao?.rua || undefined,
+    responsavelNome: dirNome,
+    responsavelCargo: dirCargo,
+    responsavelFoto: dirFoto || undefined,
+    fotoUrl: dirFoto || undefined,
+    director: {
+      nome: dirNome,
+      cargo: dirCargo,
+      fotoUrl: dirFoto || undefined,
+      foto: dirFoto || undefined
+    },
+    telefone: inst?.contactos?.telefone || undefined,
+    email: inst?.contactos?.email || undefined,
+    horario: inst?.contactos?.horario_atendimento || undefined,
+    status: (inst?.status_operacional === 'Inativa' || inst?.status_operacional === 'Inativo') ? 'Inativa' : 'Ativo',
+    indicadorPrincipal: {
+      valor: inst?.estatisticas?.utentes_alunos_qtd ?? 0,
+      rotulo: 'Capacidade / Utentes'
+    },
+    servicos: Array.isArray(inst?.cursos_ou_servicos) ? inst.cursos_ou_servicos : [],
+    infraestruturas: Array.isArray(inst?.infraestruturas) ? inst.infraestruturas : [],
+    infrastructurePhotos: imgs,
+    foto_url: inst?.foto_url || imgs[0] || undefined,
+    imagens: imgs,
+    dataRegisto: inst?.data_ultima_modificacao || undefined
+  };
+}
 
-  if (cat.includes('escola') || cat.includes('colegio') || cat.includes('instituto') || dir.includes('educacao')) {
-    return [
-      '/escola_moderna_1783077275597.jpg',
-      '/escola_ndala_muleba_1783077246437.jpg',
-      '/escola_visita_1783077261303.jpg'
-    ];
+export async function sincronizarDirecaoEntidadesPhp(dirId: string): Promise<DirecaoEntidade[]> {
+  const rows = await apiListarInstituicoes();
+  const filtered = (Array.isArray(rows) ? rows : []).filter((r) => matchesDirId(r, dirId));
+  const mapped = filtered.map((r) => mapInstituicaoToDirecaoEntidade(r, dirId));
+  direcaoEntidadesCache[dirId] = mapped;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('cacuaco_direcao_entidades_changed', { detail: { dirId } }));
   }
-  if (cat.includes('saude') || cat.includes('hospital') || cat.includes('posto') || cat.includes('centro_saude') || dir.includes('saude')) {
-    return [
-      '/hospital_geral_cacuaco_1783077288761.jpg',
-      '/hospital_geral_cacuaco_1783077288761.jpg',
-      '/hospital_geral_cacuaco_1783077288761.jpg'
-    ];
-  }
-  if (cat.includes('cantina') || cat.includes('refeitorio') || cat.includes('restaurante') || cat.includes('mercado') || cat.includes('armazem')) {
-    return [
-      '/cacuaco_sede_banner_1790785538665.jpg',
-      '/IMG-20260703-WA0032.jpg',
-      '/adm_cacuaco_wide_hero_1790785522710.jpg'
-    ];
-  }
-  return [
-    '/IMG-20260703-WA0032.jpg',
-    '/cacuaco_sede_banner_1790785538665.jpg',
-    '/adm_cacuaco_wide_hero_1790785522710.jpg'
-  ];
-};
+  return mapped;
+}
 
-export const getStoredDirecaoEntidades = (dirId: string): DirecaoEntidade[] => {
-  const ensureMinPhotos = (list: DirecaoEntidade[]): DirecaoEntidade[] => {
-    return list.map(entidade => {
-      const defaultPhotos = getDefaultDirecaoPhotos(entidade.categoria, dirId);
-      let currentImgs = entidade.imagens && entidade.imagens.length > 0 ? [...entidade.imagens] : [];
-      currentImgs = currentImgs.map(img => {
-        if (!img || img.includes('unsplash.com') || img.startsWith('blob:') || img.includes('/src/assets/images/')) {
-          return defaultPhotos[0];
-        }
-        return img;
-      });
-      if (currentImgs.length === 0) {
-        currentImgs = defaultPhotos;
-      } else if (currentImgs.length === 1) {
-        currentImgs.push(defaultPhotos[1]);
-      }
-      return { ...entidade, imagens: currentImgs };
-    });
+export async function salvarDirecaoEntidadePhp(
+  dirId: string,
+  entidade: DirecaoEntidade,
+  isEdit: boolean
+): Promise<string> {
+  const payload = {
+    id: isEdit ? entidade.id : undefined,
+    nome: entidade.nome,
+    categoria: entidade.categoria || dirId,
+    nivel_ensino_ou_especialidade: entidade.categoriaLabel,
+    tipo_gestao: entidade.tipoGestao || 'publica',
+    direcao_id: dirId,
+    distrito: entidade.distrito,
+    bairro: entidade.bairro,
+    rua: entidade.rua,
+    localizacao: {
+      distrito: entidade.distrito,
+      bairro: entidade.bairro,
+      rua: entidade.rua || ''
+    },
+    contactos: {
+      telefone: entidade.telefone || '',
+      email: entidade.email || '',
+      horario_atendimento: entidade.horario || '08:00 - 17:00'
+    },
+    director: entidade.director,
+    responsavelNome: entidade.responsavelNome,
+    responsavelCargo: entidade.responsavelCargo,
+    cursos_ou_servicos: entidade.servicos || [],
+    infraestruturas: entidade.infraestruturas || [],
+    estatisticas: {
+      utentes_alunos_qtd: Number(String(entidade.indicadorPrincipal?.valor ?? '0').replace(/\D/g, '')) || 0
+    },
+    foto_url: entidade.foto_url || entidade.imagens?.[0] || '',
+    imagens: entidade.imagens || [],
+    status_operacional: entidade.status === 'Inativa' || (entidade.status as string) === 'Inativo' ? 'Inativa' : 'Ativa'
   };
 
-  try {
-    const raw = localStorage.getItem(getStorageKey(dirId));
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return ensureMinPhotos(parsed);
-      }
+  if (isEdit && /^\d+$/.test(String(entidade.id))) {
+    const res = await apiEditarInstituicao(payload);
+    if (!res.success) {
+      throw new Error(res.message || 'Falha ao atualizar entidade na API PHP.');
     }
-  } catch (err) {
-    console.error(`Erro ao carregar entidades para a direção ${dirId}:`, err);
+    return String(entidade.id);
   }
-  return ensureMinPhotos(INITIAL_DIRECAO_ENTIDADES[dirId] || []);
+  const res = await apiCriarInstituicao(payload);
+  if (!res.success) {
+    throw new Error(res.message || 'Falha ao criar entidade na API PHP.');
+  }
+  return String(res.id ?? entidade.id);
+}
+
+export async function eliminarDirecaoEntidadePhp(dirId: string, id: string): Promise<void> {
+  const res = await apiEliminarInstituicao(id);
+  if (!res.success) {
+    throw new Error(res.message || 'Falha ao eliminar entidade na API PHP.');
+  }
+  if (direcaoEntidadesCache[dirId]) {
+    direcaoEntidadesCache[dirId] = direcaoEntidadesCache[dirId].filter((item) => item.id !== id);
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('cacuaco_direcao_entidades_changed', { detail: { dirId } }));
+  }
+}
+
+export const getStoredDirecaoEntidades = (dirId: string): DirecaoEntidade[] => {
+  const list = direcaoEntidadesCache[dirId] || [];
+  return list.map(entidade => {
+    const currentImgs = (Array.isArray(entidade.imagens) ? entidade.imagens : [])
+      .filter((img): img is string => typeof img === 'string')
+      .map((img) => img.trim())
+      .filter((img) => img !== '' && !img.includes('unsplash.com') && !img.startsWith('blob:') && !img.includes('/src/assets/images/'));
+    return { ...entidade, imagens: currentImgs };
+  });
 };
 
 export const saveDirecaoEntidades = (dirId: string, entidades: DirecaoEntidade[]): void => {
-  try {
-    localStorage.setItem(getStorageKey(dirId), JSON.stringify(entidades));
+  direcaoEntidadesCache[dirId] = entidades;
+  if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('cacuaco_direcao_entidades_changed', { detail: { dirId } }));
-  } catch (err) {
-    console.error(`Erro ao guardar entidades para a direção ${dirId}:`, err);
   }
 };
 
@@ -1105,17 +561,12 @@ export const deleteDirecaoEntidade = (dirId: string, id: string): void => {
 };
 
 export const addDirecaoEntidade = (
-  dirId: string, 
+  dirId: string,
   novaEntidade: Omit<DirecaoEntidade, 'id' | 'dataRegisto'> & { id?: string }
 ): DirecaoEntidade => {
   const list = getStoredDirecaoEntidades(dirId);
-  const defaultPhotos = getDefaultDirecaoPhotos(novaEntidade.categoria, dirId);
-  let imgs = novaEntidade.imagens && novaEntidade.imagens.length > 0 ? [...novaEntidade.imagens] : [];
-  if (imgs.length === 0) {
-    imgs = defaultPhotos;
-  } else if (imgs.length === 1) {
-    imgs.push(defaultPhotos[1]);
-  }
+  const imgs = (Array.isArray(novaEntidade.imagens) ? novaEntidade.imagens : [])
+    .filter((img): img is string => typeof img === 'string' && img.trim() !== '' && !img.startsWith('blob:'));
 
   const criada: DirecaoEntidade = {
     ...novaEntidade,

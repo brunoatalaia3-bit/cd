@@ -14,6 +14,9 @@ import {
   saveDirecaoEntidades,
   deleteDirecaoEntidade,
   addDirecaoEntidade,
+  sincronizarDirecaoEntidadesPhp,
+  salvarDirecaoEntidadePhp,
+  eliminarDirecaoEntidadePhp,
   getDefaultDirectorPhoto,
   getDefaultDirecaoPhotos
 } from '../data/direcoesEntidadesData';
@@ -116,9 +119,7 @@ export const DirecaoExplorerPadrao: React.FC<DirecaoExplorerPadraoProps> = ({
   // RBAC e Permissões de Gestão / Coordenação
   const isManager = isPainelAdmin && !isReadOnly && (
     userRole === 'gestor_direcao' ||
-    userRole === 'gestor_institucional' ||
-    userRole === 'admin_geral' ||
-    userRole === 'admin_auxiliar'
+    userRole === 'gestor_institucional'
   );
   const isCoordinator = isPainelAdmin && !isReadOnly && (
     userRole === 'coordenador_instituicao' ||
@@ -239,21 +240,7 @@ export const DirecaoExplorerPadrao: React.FC<DirecaoExplorerPadraoProps> = ({
         dataUrl
       });
 
-      try {
-        const { salvarAnexoNoStorage } = await import('../utils/attachmentStorage');
-        await salvarAnexoNoStorage({
-          id: anexoId,
-          nome: file.name,
-          tamanho: tamanhoFormatado,
-          tamanhoBytes: file.size,
-          tipoMime: 'application/pdf',
-          dataUrl,
-          dataUpload: new Date().toLocaleDateString('pt-PT'),
-          origem: config.dirId
-        });
-      } catch (errStorage) {
-        console.warn('Aviso ao guardar anexo na direção:', errStorage);
-      }
+      // Anexo mantido apenas em memória/upload direto para o servidor PHP
     }
 
     if (novosAnexos.length > 0) {
@@ -267,6 +254,13 @@ export const DirecaoExplorerPadrao: React.FC<DirecaoExplorerPadraoProps> = ({
     const firstCat = config.categorias.find(c => c.id !== 'todos')?.id || 'outro';
     const sch = getSchemaCondicionalCategoria(config.dirId, firstCat);
     setEntidades(getStoredDirecaoEntidades(config.dirId));
+    if (true) {
+      sincronizarDirecaoEntidadesPhp(config.dirId)
+        .then((list) => setEntidades(list))
+        .catch((err: any) => {
+          onShowFeedback?.(`Falha ao carregar entidades da API PHP: ${err?.message || 'indisponível.'}`);
+        });
+    }
     setActiveCategoria('todos');
     setSelectedEntidade(null);
     setShowAddModal(false);
@@ -442,14 +436,14 @@ export const DirecaoExplorerPadrao: React.FC<DirecaoExplorerPadraoProps> = ({
         cursos_ou_servicos: ent.servicos || [],
         infraestruturas: ent.infraestruturas || [],
         estatisticas: {
-          utentes_alunos_qtd: Number(String(ent.indicadorPrincipal?.valor || '50').replace(/\D/g, '')) || 50,
-          funcionarios_qtd: 10,
-          salas_ou_leitos_qtd: 4
+          utentes_alunos_qtd: Number(String(ent.indicadorPrincipal?.valor || '0').replace(/\D/g, '')) || 0,
+          funcionarios_qtd: 0,
+          salas_ou_leitos_qtd: 0
         },
         contactos: {
-          telefone: ent.telefone || '+244 923 000 000',
-          email: ent.email || 'geral@cacuaco.gov.ao',
-          horario_atendimento: ent.horario || '08:00 - 17:00'
+          telefone: ent.telefone || '',
+          email: ent.email || '',
+          horario_atendimento: ent.horario || ''
         },
         foto_url: ent.imagens?.[0] || ent.foto_url || directorObj.fotoUrl,
         imagens: ent.imagens || ent.infrastructurePhotos || [],
@@ -538,6 +532,16 @@ export const DirecaoExplorerPadrao: React.FC<DirecaoExplorerPadraoProps> = ({
   const confirmDeleteEntidade = async () => {
     if (!entidadeToDelete) return;
     const { id, nome } = entidadeToDelete;
+
+    if (true) {
+      try {
+        await eliminarDirecaoEntidadePhp(config.dirId, id);
+      } catch (err: any) {
+        onShowFeedback?.(`Erro ao eliminar "${nome}" na API PHP: ${err?.message || 'serviço indisponível.'}`);
+        return;
+      }
+    }
+
     deleteDirecaoEntidade(config.dirId, id);
     const updated = entidades.filter(item => item.id !== id);
     setEntidades(updated);
@@ -547,10 +551,12 @@ export const DirecaoExplorerPadrao: React.FC<DirecaoExplorerPadraoProps> = ({
       saveInstituicoesList(insts.filter(i => i.id !== id));
     }
 
-    try {
-      await apiData.deleteInstituicao(id);
-    } catch (err) {
-      console.warn('Erro ao eliminar instituição via apiData:', err);
+    if (false) {
+      try {
+        await apiData.deleteInstituicao(id);
+      } catch (err) {
+        console.warn('Erro ao eliminar instituição via apiData:', err);
+      }
     }
 
     logAuditEvent({
@@ -573,10 +579,21 @@ export const DirecaoExplorerPadrao: React.FC<DirecaoExplorerPadraoProps> = ({
     e.stopPropagation();
     const isInactive = entidade.status === 'Inativa' || (entidade.status as string) === 'Inativo';
     const novoStatus = isInactive ? 'Ativo' : 'Inativa';
-    const updated = entidades.map(item => item.id === entidade.id ? { ...item, status: novoStatus as any } : item);
+    const atualizada: DirecaoEntidade = { ...entidade, status: novoStatus as any };
+    if (true) {
+      try {
+        await salvarDirecaoEntidadePhp(config.dirId, atualizada, true);
+      } catch (err: any) {
+        onShowFeedback?.(`Erro ao alterar estado na API PHP: ${err?.message || 'serviço indisponível.'}`);
+        return;
+      }
+    }
+    const updated = entidades.map(item => item.id === entidade.id ? atualizada : item);
     setEntidades(updated);
     saveDirecaoEntidades(config.dirId, updated);
-    syncToInstituicaoMunicipal({ ...entidade, status: novoStatus as any });
+    if (false) {
+      syncToInstituicaoMunicipal(atualizada);
+    }
     onShowFeedback?.(`Estado de "${entidade.nome}" atualizado para ${novoStatus}.`);
   };
 
@@ -754,10 +771,22 @@ export const DirecaoExplorerPadrao: React.FC<DirecaoExplorerPadraoProps> = ({
           nifOuAlvara: novoNifOuAlvara.trim() || editingEntidade.nifOuAlvara
         };
 
+        if (true) {
+          try {
+            await salvarDirecaoEntidadePhp(config.dirId, atualizada, true);
+          } catch (err: any) {
+            setFormError(err?.message || 'Erro ao atualizar ficha na API PHP.');
+            setIsSubmitting(false);
+            return;
+          }
+        }
+
         const updated = entidades.map(item => item.id === editingEntidade.id ? atualizada : item);
         setEntidades(updated);
         saveDirecaoEntidades(config.dirId, updated);
-        syncToInstituicaoMunicipal(atualizada);
+        if (false) {
+          syncToInstituicaoMunicipal(atualizada);
+        }
 
         logAuditEvent({
           utilizadorNome: novoResponsavelNome.trim(),
@@ -885,7 +914,29 @@ export const DirecaoExplorerPadrao: React.FC<DirecaoExplorerPadraoProps> = ({
         nifOuAlvara: novoNifOuAlvara.trim() || `CAD-${config.dirId.toUpperCase().slice(0, 4)}-${Date.now().toString().slice(-4)}`
       });
 
-      syncToInstituicaoMunicipal(criada);
+      let phpCreatedId: string | undefined;
+      if (true) {
+        try {
+          phpCreatedId = await salvarDirecaoEntidadePhp(config.dirId, criada, false);
+        } catch (err: any) {
+          deleteDirecaoEntidade(config.dirId, criada.id);
+          setFormError(err?.message || 'Erro ao registar entidade na API PHP.');
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
+      if (phpCreatedId && phpCreatedId !== criada.id) {
+        const refreshed = getStoredDirecaoEntidades(config.dirId).map(item =>
+          item.id === criada.id ? { ...item, id: phpCreatedId! } : item
+        );
+        saveDirecaoEntidades(config.dirId, refreshed);
+        setEntidades(refreshed);
+      }
+
+      if (false) {
+        syncToInstituicaoMunicipal(criada);
+      }
 
       // Emitir número de protocolo oficial imediatamente também no cadastro direto
       const protDireto = addProtocolo({

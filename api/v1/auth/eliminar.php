@@ -21,6 +21,23 @@ if ($id === $actor['id']) {
 
 try {
     $db = getDatabaseConnection();
+
+    $chkStmt = $db->prepare(
+        'SELECT u.id, p.codigo AS perfil_codigo, p.nivel_hierarquia
+         FROM utilizadores u
+         JOIN perfis_acesso p ON p.id = u.perfil_id
+         WHERE u.id = :id AND u.eliminado_em IS NULL
+         LIMIT 1'
+    );
+    $chkStmt->execute([':id' => $id]);
+    $targetUser = $chkStmt->fetch();
+    if (!$targetUser) {
+        sendJsonResponse(false, 'Utilizador não encontrado.', null, 404);
+    }
+    if ($actor['perfil_codigo'] !== 'admin_geral' && ($targetUser['perfil_codigo'] === 'admin_geral' || (int)$targetUser['nivel_hierarquia'] <= 1)) {
+        sendJsonResponse(false, 'Sem permissão para desativar uma conta de Administrador Geral.', null, 403);
+    }
+
     $db->beginTransaction();
 
     $agora = utcNow();

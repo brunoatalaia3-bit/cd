@@ -10,8 +10,24 @@ export interface DirecaoOption {
   iconName?: string;
 }
 
-export const normalizeDirecaoId = (dirId?: string): string => {
-  const raw = (dirId || '').toLowerCase().trim();
+export interface DirecaoCatalogEntry {
+  id?: string | number | null;
+  codigo?: string | null;
+  slug?: string | null;
+  sigla?: string | null;
+  nome?: string | null;
+}
+
+let cachedDirecoesCatalog: DirecaoCatalogEntry[] = [];
+
+export const setDirecoesCatalogCache = (direcoes: DirecaoCatalogEntry[] | null | undefined): void => {
+  cachedDirecoesCatalog = Array.isArray(direcoes) ? direcoes : [];
+};
+
+export const getDirecoesCatalogCache = (): DirecaoCatalogEntry[] => cachedDirecoesCatalog;
+
+const matchDirecaoAlias = (rawInput: string): string => {
+  const raw = rawInput.toLowerCase().trim();
   if (!raw) return '';
   if (raw === 'dme' || raw === 'dmed' || raw === 'educacao' || raw === 'educação' || raw.includes('educa')) return 'educacao';
   if (raw === 'dms' || raw === 'saude' || raw === 'saúde' || raw.includes('saúd') || raw.includes('saud')) return 'saude';
@@ -25,7 +41,123 @@ export const normalizeDirecaoId = (dirId?: string): string => {
   if (raw === 'dmea' || raw === 'energia' || raw.includes('energ') || raw.includes('água') || raw.includes('agua')) return 'energia';
   if (raw === 'obras' || raw === 'infraestruturas' || raw === 'dmiuh' || raw === 'dmitahseu' || raw.includes('obra') || raw.includes('infraest') || raw.includes('urban')) return 'infraestruturas';
   if (raw === 'gcs' || raw === 'comunicacao' || raw.includes('comunic') || raw.includes('imprensa')) return 'comunicacao';
+  return '';
+};
+
+export const normalizeNivelAcesso = (rawInput?: unknown): NivelAcesso | 'desconhecido' => {
+  const raw = String(rawInput ?? '').trim().toLowerCase();
+  if (!raw) return 'desconhecido';
+  if (
+    raw === 'admin_auxiliar' ||
+    raw === 'admin_tecnico' ||
+    raw === 'admin_adjunto' ||
+    raw === 'administrador_tecnico' ||
+    raw === 'administrador_auxiliar' ||
+    raw === 'administrador_adjunto'
+  ) {
+    return 'admin_auxiliar';
+  }
+  if (
+    raw === 'admin_geral' ||
+    raw === 'admin' ||
+    raw === 'administrador_geral' ||
+    raw === 'administrador'
+  ) {
+    return 'admin_geral';
+  }
+  if (
+    raw === 'secretaria_geral' ||
+    raw === 'atendimento_municipe' ||
+    raw === 'atendente'
+  ) {
+    return 'secretaria_geral';
+  }
+  if (
+    raw === 'admin_plataforma' ||
+    raw === 'gestor_conteudo'
+  ) {
+    return 'admin_plataforma';
+  }
+  if (
+    raw === 'gestor_direcao' ||
+    raw === 'gestor_institucional'
+  ) {
+    return 'gestor_direcao';
+  }
+  if (
+    raw === 'coordenador_instituicao' ||
+    raw === 'gestor_instituicao' ||
+    raw === 'operador_institucional' ||
+    raw === 'operador' ||
+    raw === 'ponto_focal_instituicao' ||
+    raw === 'director'
+  ) {
+    return 'coordenador_instituicao';
+  }
+  if (raw === 'visualizador') {
+    return 'visualizador';
+  }
+  return 'desconhecido';
+};
+
+export const normalizeDirecaoId = (
+  dirId?: string | number | null,
+  catalogDirecoes?: DirecaoCatalogEntry[]
+): string => {
+  const raw = String(dirId ?? '').toLowerCase().trim();
+  if (!raw) return '';
+
+  const isNumericId = /^\d+$/.test(raw);
+  if (isNumericId) {
+    const source = Array.isArray(catalogDirecoes) && catalogDirecoes.length > 0
+      ? catalogDirecoes
+      : cachedDirecoesCatalog;
+    const matched = source.find(d => String(d?.id ?? '').trim() === raw);
+    if (!matched) return '';
+    const candidates = [matched.codigo, matched.slug, matched.sigla, matched.nome];
+    for (const c of candidates) {
+      const resolved = matchDirecaoAlias(String(c ?? ''));
+      if (resolved) return resolved;
+    }
+    return '';
+  }
+
+  const aliasMatch = matchDirecaoAlias(raw);
+  if (aliasMatch) return aliasMatch;
+
+  // Tenta correspondência exata com código/slug/sigla/nome do catálogo real
+  const source = Array.isArray(catalogDirecoes) && catalogDirecoes.length > 0
+    ? catalogDirecoes
+    : cachedDirecoesCatalog;
+  if (source.length > 0) {
+    const matched = source.find(d => {
+      const keys = [d?.codigo, d?.slug, d?.sigla, d?.nome]
+        .map(v => String(v ?? '').toLowerCase().trim())
+        .filter(Boolean);
+      return keys.includes(raw);
+    });
+    if (matched) {
+      for (const c of [matched.codigo, matched.slug, matched.sigla, matched.nome]) {
+        const resolved = matchDirecaoAlias(String(c ?? ''));
+        if (resolved) return resolved;
+      }
+    }
+  }
+
   return raw;
+};
+
+export const resolveDirecaoFromUser = (
+  user: { direcaoId?: string | number | null; direcaoNome?: string | null; areaSetorial?: string | null },
+  catalogDirecoes?: DirecaoCatalogEntry[]
+): string => {
+  const fromId = normalizeDirecaoId(user.direcaoId, catalogDirecoes);
+  if (fromId && !/^\d+$/.test(fromId)) return fromId;
+  const fromNome = normalizeDirecaoId(user.direcaoNome, catalogDirecoes);
+  if (fromNome && !/^\d+$/.test(fromNome)) return fromNome;
+  const fromArea = normalizeDirecaoId(user.areaSetorial, catalogDirecoes);
+  if (fromArea && !/^\d+$/.test(fromArea)) return fromArea;
+  return '';
 };
 
 export const isMatchingDirecaoId = (a?: string, b?: string): boolean => {
@@ -43,9 +175,12 @@ export const isMatchingDirecaoId = (a?: string, b?: string): boolean => {
   return false;
 };
 
-export const resolveDirecaoConfigKey = (dirId?: string): string => {
-  const norm = normalizeDirecaoId(dirId);
-  if (norm === 'obras') return 'infraestruturas';
+export const resolveDirecaoConfigKey = (
+  dirId?: string | number | null,
+  catalogDirecoes?: DirecaoCatalogEntry[]
+): string => {
+  const norm = normalizeDirecaoId(dirId, catalogDirecoes);
+  if (norm === 'obras' || norm === 'ambiente') return 'infraestruturas';
   return norm;
 };
 
@@ -645,14 +780,8 @@ export const isModuleAllowed = (
   if (!user) return false;
 
   const rawNivel = String(user.nivel || (user as any).role || '').toLowerCase().trim();
-
-  const nivel: NivelAcesso = 
-    (rawNivel.includes('adjunto') || rawNivel.includes('auxiliar')) ? 'admin_auxiliar' :
-    (rawNivel.includes('secretaria') || rawNivel.includes('atend')) ? 'secretaria_geral' :
-    (rawNivel.includes('plataforma') || rawNivel.includes('conteudo') || rawNivel.includes('imprensa')) ? 'admin_plataforma' :
-    (rawNivel.includes('diretor') || rawNivel.includes('direcao') || rawNivel.includes('institucional')) ? 'gestor_institucional' :
-    (rawNivel.includes('coordenador') || rawNivel.includes('escola') || rawNivel.includes('focal') || rawNivel.includes('operador')) ? 'coordenador_instituicao' :
-    'admin_geral';
+  const nivel = normalizeNivelAcesso(rawNivel);
+  if (nivel === 'desconhecido') return false;
 
   // REGRA ESTRITA: O módulo de Configurações do Site é gerido pelo Administrador da Plataforma Digital.
   if (moduleKey === 'configuracoes') {
@@ -691,63 +820,34 @@ export const isModuleAllowed = (
     return allowed.includes(moduleKey);
   }
 
-  // NÍVEL 2 – ADMINISTRADOR AUXILIAR (O "SUB-CHEFE")
+  // NÍVEL 2 – ADMIN AUXILIAR / TÉCNICO (Contas de Utilizadores & Protocolos/Pedidos de Cadastro)
   if (nivel === 'admin_auxiliar') {
     const allowed = [
-      'dashboard', 
-      'comunicacao', 
-      'noticias', 
-      'eventos', 
-      'galeria', 
-      'carrossel',
-      'faq', 
-      'servicos', 
-      'servicos_guias', 
+      'dashboard',
+      'servicos',
+      'servicos_guias',
       'protocolos',
       'protocolos_direcao',
-      'mensagens', 
-      'contactos', 
-      'estrutura', 
-      'direcoes', 
-      'escolas', 
-      'hospitais', 
-      'transportes', 
-      'promocao', 
-      'agricultura',
-      'fiscalizacao',
-      'infraestruturas',
-      'obras',
-      'social',
-      'cultura',
-      'ambiente',
-      'energia',
-      'utilizadores', 
-      'utilizadores_contas', 
-      'aprovacoes', 
-      'aprovacoes_workflow', 
+      'mensagens',
+      'contactos',
+      'comunicados_direcao',
+      'utilizadores',
+      'utilizadores_contas',
       'auditoria'
     ];
     return allowed.includes(moduleKey);
   }
 
-  // NÍVEL 3 – GESTOR DE DIREÇÃO (O "DIRETOR MUNICIPAL")
-  if (nivel === 'gestor_institucional' || (nivel as string) === 'gestor_direcao') {
-    const dirSubmodules = getUserDirecaoSubmodules(user);
+  // NÍVEL 3 – GESTOR DE DIREÇÃO (Painel Principal com instituições da sua Direção + Documentos & Protocolos)
+  if (nivel === 'gestor_direcao' || (nivel as string) === 'gestor_institucional') {
     const allowed = [
-      'dashboard', 
-      'comunicacao',
-      'noticias',
-      'estrutura', 
-      ...dirSubmodules,
-      'protocolos',
-      'protocolos_direcao',
+      'dashboard',
       'servicos',
       'servicos_guias',
+      'protocolos',
+      'protocolos_direcao',
       'mensagens',
-      'aprovacoes', 
-      'aprovacoes_workflow',
-      'utilizadores',
-      'utilizadores_contas'
+      'comunicados_direcao'
     ];
     return allowed.includes(moduleKey);
   }
@@ -814,7 +914,11 @@ export const filterDirectionsByScope = <T extends { id: string; nome?: string }>
   user: { nivel: NivelAcesso; ambitoTipo: AmbitoTipo; direcaoId?: string },
   directions: T[]
 ): T[] => {
-  if (user.nivel === 'admin_geral' || user.nivel === 'admin_auxiliar' || user.ambitoTipo === 'municipio') {
+  const nivel = normalizeNivelAcesso(user.nivel);
+  if (nivel === 'desconhecido' || nivel === 'admin_auxiliar') {
+    return [];
+  }
+  if (nivel === 'admin_geral' || user.ambitoTipo === 'municipio') {
     return directions;
   }
   if (user.ambitoTipo === 'direcao' && user.direcaoId) {
@@ -830,7 +934,11 @@ export const filterInstitutionsByScope = <T extends { id: string; categoria?: st
   user: { nivel: NivelAcesso; ambitoTipo: AmbitoTipo; direcaoId?: string; instituicoesIds?: string[] },
   institutions: T[]
 ): T[] => {
-  if (user.nivel === 'admin_geral' || user.nivel === 'admin_auxiliar' || user.ambitoTipo === 'municipio') {
+  const nivel = normalizeNivelAcesso(user.nivel);
+  if (nivel === 'desconhecido' || nivel === 'admin_auxiliar') {
+    return [];
+  }
+  if (nivel === 'admin_geral' || user.ambitoTipo === 'municipio') {
     return institutions;
   }
 

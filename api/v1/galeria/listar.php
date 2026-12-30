@@ -33,7 +33,7 @@ try {
     $stmt = $db->prepare(
         "SELECT g.*, d.uuid_publico AS imagem_uuid, d.url_externa_legada AS imagem_url_legada
          FROM galeria_itens g
-         LEFT JOIN documentos d ON d.id = g.imagem_doc_id
+         LEFT JOIN documentos d ON d.id = g.imagem_doc_id AND d.eliminado_em IS NULL
          WHERE {$whereSql}
          ORDER BY g.data_registo DESC, g.id DESC
          LIMIT :lim OFFSET :off"
@@ -49,7 +49,7 @@ try {
     foreach ($rows as &$r) {
         $r['id'] = (int)$r['id'];
         $r['imagem_url'] = !empty($r['imagem_uuid'])
-            ? ('/api/v1/documentos/download.php?uuid=' . urlencode($r['imagem_uuid']))
+            ? ('/api/v1/documentos/download.php?uuid=' . urlencode($r['imagem_uuid']) . '&inline=1')
             : ($r['imagem_url_legada'] ?? '');
     }
     unset($r);

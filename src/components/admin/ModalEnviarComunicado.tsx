@@ -51,12 +51,12 @@ export const ModalEnviarComunicado: React.FC<ModalEnviarComunicadoProps> = ({
 }) => {
   const [destinatarioId, setDestinatarioId] = useState<string>('tutelar');
   const [instituicaoOrigemNome, setInstituicaoOrigemNome] = useState(
-    userInstituicaoDesignada || 'Complexo Escolar Municipal de Cacuaco'
+    userInstituicaoDesignada || ''
   );
   const [remetenteNome, setRemetenteNome] = useState(userNome);
   const [remetenteCargo, setRemetenteCargo] = useState(userCargo);
   const [remetenteEmail, setRemetenteEmail] = useState(userEmail);
-  const [remetenteTelefone, setRemetenteTelefone] = useState('+244 923 000 000');
+  const [remetenteTelefone, setRemetenteTelefone] = useState('');
   const [tipoComunicado, setTipoComunicado] = useState<ComunicadoInstitucional['tipoComunicado']>('Relatório Periódico');
   const [assunto, setAssunto] = useState('');
   const [mensagem, setMensagem] = useState('');
@@ -141,21 +141,7 @@ export const ModalEnviarComunicado: React.FC<ModalEnviarComunicadoProps> = ({
       };
       setPdfFile(pdfObj);
 
-      try {
-        const { salvarAnexoNoStorage } = await import('../../utils/attachmentStorage');
-        await salvarAnexoNoStorage({
-          id: docId,
-          nome: file.name,
-          tamanho,
-          tamanhoBytes: file.size,
-          tipoMime: 'application/pdf',
-          dataUrl,
-          dataUpload: new Date().toLocaleDateString('pt-PT'),
-          origem: 'comunicado_institucional'
-        });
-      } catch (e) {
-        console.warn('Aviso ao armazenar anexo PDF:', e);
-      }
+      // Anexo mantido apenas em memória/upload direto para o servidor PHP
     };
     reader.readAsDataURL(file);
   };

@@ -42,6 +42,7 @@ interface AdminTransportesModuleProps {
   isReadOnly?: boolean;
   userInstituicoesIds?: string[];
   userInstituicaoDesignada?: string;
+  controlledTab?: 'pedidos' | 'protocolos' | 'estados' | 'encaminhamentos';
 }
 
 export const AdminTransportesModule: React.FC<AdminTransportesModuleProps> = ({ 
@@ -49,13 +50,22 @@ export const AdminTransportesModule: React.FC<AdminTransportesModuleProps> = ({
   userRole = 'admin_geral',
   isReadOnly = false,
   userInstituicoesIds,
-  userInstituicaoDesignada
+  userInstituicaoDesignada,
+  controlledTab
 }) => {
   const isGestorInstituicao = userRole === 'gestor_instituicao';
   const isOperador = userRole === 'operador_institucional' || userRole === 'operador';
   const isGestorDirecao = userRole === 'gestor_direcao';
   const isAdmin = userRole === 'admin_geral' || userRole === 'admin_auxiliar';
-  const [activeTab, setActiveTab] = useState<'pedidos' | 'protocolos' | 'estados' | 'encaminhamentos'>('pedidos');
+  const [internalActiveTab, setInternalActiveTab] = useState<'pedidos' | 'protocolos' | 'estados' | 'encaminhamentos'>(controlledTab || 'pedidos');
+  const activeTab = controlledTab ?? internalActiveTab;
+  const setActiveTab = (next: 'pedidos' | 'protocolos' | 'estados' | 'encaminhamentos') => setInternalActiveTab(next);
+
+  useEffect(() => {
+    if (controlledTab) {
+      setInternalActiveTab(controlledTab);
+    }
+  }, [controlledTab]);
   const [requests, setRequests] = useState<TransportRequestItem[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [tipoFilter, setTipoFilter] = useState<string>('todos');
@@ -428,37 +438,40 @@ export const AdminTransportesModule: React.FC<AdminTransportesModuleProps> = ({
         </div>
       </div>
 
-      {/* 4 ABAS EXCLUSIVAS DO MÓDULO ADMINISTRATIVO */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-3 overflow-x-auto scrollbar-thin">
-        {[
-          { id: 'pedidos', label: '1. Pedidos', icon: FileCheck, count: totalCount },
-          { id: 'protocolos', label: '2. Protocolos', icon: FileText, count: totalCount },
-          { id: 'estados', label: '3. Estado dos Pedidos', icon: Activity, count: pendentesCount },
-          { id: 'encaminhamentos', label: '4. Encaminhamentos', icon: Send, count: encaminhadosCount }
-        ].map(tab => {
-          const IconComp = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
-                isActive
-                  ? 'bg-[#0F52BA] text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              <IconComp className={`w-4 h-4 ${isActive ? 'text-amber-300' : 'text-slate-500'}`} />
-              <span>{tab.label}</span>
-              <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
-              }`}>
-                {tab.count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {/* SUB-ABAS LOCAIS (APENAS EM MODO AUTÓNOMO, OCULTAS QUANDO CONTROLADAS PELO MENU LATERAL) */}
+      {!controlledTab && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+          {[
+            { id: 'pedidos', label: '1. Pedidos', icon: FileCheck, count: totalCount },
+            { id: 'protocolos', label: '2. Protocolos', icon: FileText, count: totalCount },
+            { id: 'estados', label: '3. Estado dos Pedidos', icon: Activity, count: pendentesCount },
+            { id: 'encaminhamentos', label: '4. Encaminhamentos', icon: Send, count: encaminhadosCount }
+          ].map(tab => {
+            const IconComp = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id as any)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+                  isActive
+                    ? 'bg-[#0F52BA] text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                <IconComp className={`w-4 h-4 ${isActive ? 'text-amber-300' : 'text-slate-500'}`} />
+                <span>{tab.label}</span>
+                <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                  isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
+                }`}>
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* BARRA DE FILTRO E PESQUISA GLOBAL DO MÓDULO */}
       <div className="bg-white p-3 sm:p-4 border border-slate-200 rounded-xl flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-3 shadow-2xs">

@@ -7,7 +7,7 @@ import { Breadcrumb } from '../components/Breadcrumb';
 import { SectionTitle } from '../components/SectionTitle';
 import { Button } from '../components/Button';
 import { ImageDropzoneUploader } from '../components/common/ImageDropzoneUploader';
-import { createNewProtocol, addComunicadoInstitucional } from '../data/municipalStore';
+import { createNewProtocolAsync, addComunicadoInstitucional } from '../data/municipalStore';
 
 export const CmpcPage: React.FC = () => {
   // Form state for Comunicar Ocorrência
@@ -24,6 +24,8 @@ export const CmpcPage: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [submitted, setSubmitted] = useState(false);
   const [protocoloGerado, setProtocoloGerado] = useState<string>('');
+  const [submitting, setSubmitting] = useState(false);
+  const [submitErro, setSubmitErro] = useState<string | null>(null);
 
   // Mock Data: Areas de Atuação
   const areasAtuacao = [
@@ -64,33 +66,15 @@ export const CmpcPage: React.FC = () => {
     }
   ];
 
-  // Mock Data: Alertas e Comunicados
-  const alertas = [
-    {
-      id: 'alt-1',
-      nivel: 'AMARELO',
-      data: '26 de Julho de 2026',
-      titulo: 'Aviso Meteorológico: Precipitação Moderada a Forte nas Zonas Baixas de Cacuaco',
-      descricao: 'A CMPC recomenda aos moradores das proximidades das valas de drenagem e linhas de escoamento de Cacuaco a desobstrução de sarjetas residenciais e cuidados acrescidos nas vias rodoviárias.',
-      badgeColor: 'bg-amber-100 text-amber-800 border-amber-300'
-    },
-    {
-      id: 'alt-2',
-      nivel: 'INFORMATIVO',
-      data: '22 de Julho de 2026',
-      titulo: 'Conclusão dos Trabalhos Preventivos na Vala Principal do Kicolo',
-      descricao: 'Foi concluída a limpeza mecanizada de 4.5 km de valas de escoamento no Distrito Urbano do Kicolo, reduzindo substancialmente o risco de acumulação de águas pluviais.',
-      badgeColor: 'bg-blue-100 text-blue-800 border-blue-300'
-    },
-    {
-      id: 'alt-3',
-      nivel: 'ALERTA PREVENTIVO',
-      data: '15 de Julho de 2026',
-      titulo: 'Campanha de Inspeção a Instalações Comerciais e Armazéns de Gás',
-      descricao: 'Equipas conjuntas do Serviço de Proteção Civil e Bombeiros iniciam vistorias às condições de segurança contra incêndios no Polo Industrial dos Mulenvos de Baixo.',
-      badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-300'
-    }
-  ];
+  // Alertas e Comunicados oficiais (sem dados demonstrativos predefinidos)
+  const alertas: Array<{
+    id: string;
+    nivel: string;
+    data: string;
+    titulo: string;
+    descricao: string;
+    badgeColor: string;
+  }> = [];
 
   // Mock Data: Recomendações de Segurança
   const recomendacoes = [
@@ -139,16 +123,13 @@ export const CmpcPage: React.FC = () => {
     }
   };
 
-  const handleSubmitOcorrencia = (e: React.FormEvent) => {
+  const handleSubmitOcorrencia = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitErro(null);
     if (!nome.trim() || !contacto.trim() || !localizacao.trim()) {
-      alert('Por favor preencha todos os campos obrigatórios.');
+      setSubmitErro('Por favor preencha o nome, telefone de contacto e localização exata.');
       return;
     }
-
-    const randNum = Math.floor(100000 + Math.random() * 900000);
-    const numProt = `CMPC-2026-${randNum}`;
-    setProtocoloGerado(numProt);
 
     const distritoFormatado = distrito === 'sede' ? 'Cacuaco Sede' : distrito === 'kicolo' ? 'Kikolo' : 'Mulenvos';
     const tipoFormatado = tipoOcorrencia === 'inundacao' ? 'Inundação / Cheia' :
@@ -166,57 +147,65 @@ export const CmpcPage: React.FC = () => {
 • Comunicante: ${nome.trim()}
 • Contacto Telefónico: ${contacto.trim()}`;
 
-    // 1. Criar Protocolo oficial no sistema
-    createNewProtocol({
-      protocolo: numProt,
-      cidadaoNome: nome.trim(),
-      cidadaoTelefone: contacto.trim(),
-      distrito: distritoFormatado,
-      bairro: localizacao.trim(),
-      tipoPedido: 'Denúncia / Proteção Civil (CMPC)',
-      categoria: `Proteção Civil: ${tipoFormatado}`,
-      prioridade: urgente ? 'Urgente' : 'Alta',
-      assunto: `[CANAL DE DENÚNCIA / CMPC] ${tipoFormatado}: ${localizacao.trim()}`,
-      mensagem: descCompleta,
-      canalOrigem: 'cmpc',
-      anexos: fotoUrl ? [{
-        id: `anx-${Date.now()}`,
-        nomeOriginal: 'evidencia_cmpc.webp',
-        tamanhoFormatado: '180 KB',
-        urlPreview: fotoUrl,
-        tipoMime: 'image/webp'
-      }] : []
-    });
-
-    // 2. Enviar SMS Oficial direto para o Balcão do Atendente (para triagem e reencaminhamento)
+    setSubmitting(true);
     try {
-      addComunicadoInstitucional({
-        protocolo: numProt,
-        fluxo: 'instituicao_para_direcao',
-        canal: 'sms',
-        urgencia: urgente ? 'Urgente (Alerta SMS Imediato)' : 'Prioritária',
-        remetenteNome: `${nome.trim()} (Munícipe)`,
-        remetenteCargo: 'Comunicante CMPC',
-        remetenteTelefone: contacto.trim(),
-        destinatarioTipo: 'atendente',
-        destinatarioNome: 'Balcão Único de Atendimento ao Munícipe',
-        direcaoDestinoId: 'atendimento',
-        direcaoDestinoNome: 'Balcão de Atendimento',
-        tipoComunicado: 'SMS de Notificação de Protocolo',
-        assunto: `[CMPC ${urgente ? 'URGENTE' : 'OCORRÊNCIA'}] ${numProt} - ${tipoFormatado}`,
-        mensagem: descCompleta,
+      const created = await createNewProtocolAsync({
         cidadaoNome: nome.trim(),
         cidadaoTelefone: contacto.trim(),
-        cidadaoBairro: localizacao.trim(),
-        protocoloOriginal: numProt,
-        smsEntregue: true,
-        smsNumeroDestino: contacto.trim(),
-        smsDataEntrega: new Date().toLocaleDateString('pt-PT') + ' às ' + new Date().toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' }),
-        status: 'Recebido'
+        distrito: distritoFormatado,
+        bairro: localizacao.trim(),
+        tipoPedido: 'Denúncia / Proteção Civil (CMPC)',
+        categoria: `Proteção Civil: ${tipoFormatado}`,
+        prioridade: urgente ? 'Urgente' : 'Alta',
+        assunto: `[CANAL DE DENÚNCIA / CMPC] ${tipoFormatado}: ${localizacao.trim()}`,
+        mensagem: descCompleta,
+        canalOrigem: 'cmpc',
+        skipComunicado: true,
+        anexos: fotoUrl ? [{
+          id: `anx-${Date.now()}`,
+          nomeOriginal: 'evidencia_cmpc.webp',
+          tamanhoFormatado: '180 KB',
+          urlPreview: fotoUrl,
+          tipoMime: 'image/webp'
+        }] : []
       });
-    } catch {}
 
-    setSubmitted(true);
+      const numProt = created.protocolo;
+      setProtocoloGerado(numProt);
+
+      try {
+        addComunicadoInstitucional({
+          protocolo: numProt,
+          fluxo: 'instituicao_para_direcao',
+          canal: 'sms',
+          urgencia: urgente ? 'Urgente (Alerta SMS Imediato)' : 'Prioritária',
+          remetenteNome: `${nome.trim()} (Munícipe)`,
+          remetenteCargo: 'Comunicante CMPC',
+          remetenteTelefone: contacto.trim(),
+          destinatarioTipo: 'atendente',
+          destinatarioNome: 'Balcão Único de Atendimento ao Munícipe',
+          direcaoDestinoId: 'atendimento',
+          direcaoDestinoNome: 'Balcão de Atendimento',
+          tipoComunicado: 'SMS de Notificação de Protocolo',
+          assunto: `[CMPC ${urgente ? 'URGENTE' : 'OCORRÊNCIA'}] ${numProt} - ${tipoFormatado}`,
+          mensagem: descCompleta,
+          cidadaoNome: nome.trim(),
+          cidadaoTelefone: contacto.trim(),
+          cidadaoBairro: localizacao.trim(),
+          protocoloOriginal: numProt,
+          smsEntregue: true,
+          smsNumeroDestino: contacto.trim(),
+          smsDataEntrega: new Date().toLocaleDateString('pt-PT') + ' às ' + new Date().toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' }),
+          status: 'Recebido'
+        });
+      } catch {}
+
+      setSubmitted(true);
+    } catch (err: any) {
+      setSubmitErro(err?.message || 'Não foi possível registar a ocorrência no servidor. Verifique os dados e tente novamente.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
 
@@ -315,27 +304,33 @@ export const CmpcPage: React.FC = () => {
           />
 
           <div className="space-y-3">
-            {alertas.map((alt) => (
-              <div key={alt.id} className="bg-white border border-[#DEE2E6] rounded-xl p-5 space-y-2 shadow-xs hover:shadow-sm transition-all">
-                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
-                  <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded border ${alt.badgeColor}`}>
-                    {alt.nivel}
-                  </span>
-                  <span className="text-[10px] text-slate-500 font-bold flex items-center gap-1">
-                    <Clock className="w-3 h-3 text-[#1054A3]" />
-                    {alt.data}
-                  </span>
-                </div>
-
-                <h4 className="font-sans font-bold text-xs text-[#212529] leading-snug">
-                  {alt.titulo}
-                </h4>
-
-                <p className="text-[11px] text-[#5C677D] leading-relaxed font-medium">
-                  {alt.descricao}
-                </p>
+            {alertas.length === 0 ? (
+              <div className="bg-white border border-dashed border-[#DEE2E6] rounded-xl p-6 text-center text-xs text-slate-500 font-medium">
+                Sem alertas ou comunicados publicados de momento.
               </div>
-            ))}
+            ) : (
+              alertas.map((alt) => (
+                <div key={alt.id} className="bg-white border border-[#DEE2E6] rounded-xl p-5 space-y-2 shadow-xs hover:shadow-sm transition-all">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                    <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded border ${alt.badgeColor}`}>
+                      {alt.nivel}
+                    </span>
+                    <span className="text-[10px] text-slate-500 font-bold flex items-center gap-1">
+                      <Clock className="w-3 h-3 text-[#1054A3]" />
+                      {alt.data}
+                    </span>
+                  </div>
+
+                  <h4 className="font-sans font-bold text-xs text-[#212529] leading-snug">
+                    {alt.titulo}
+                  </h4>
+
+                  <p className="text-[11px] text-[#5C677D] leading-relaxed font-medium">
+                    {alt.descricao}
+                  </p>
+                </div>
+              ))
+            )}
           </div>
         </div>
 
@@ -590,7 +585,13 @@ export const CmpcPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
+            {submitErro && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700 font-medium">
+                {submitErro}
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2">
                 <input 
                   id="urgente-check"
@@ -604,8 +605,8 @@ export const CmpcPage: React.FC = () => {
                 </label>
               </div>
 
-              <Button type="submit" variant="danger" className="text-xs px-6 font-bold uppercase tracking-wide">
-                Enviar Ocorrência
+              <Button type="submit" variant="danger" disabled={submitting} className="text-xs px-6 font-bold uppercase tracking-wide">
+                {submitting ? 'A Registar Protocolo...' : 'Enviar Ocorrência'}
               </Button>
             </div>
 

@@ -11,7 +11,7 @@ import {
   ExternalLink 
 } from 'lucide-react';
 import { CacuacoLogo } from './CacuacoLogo';
-import { getContactosData, ContactosData } from '../data/municipalStore';
+import { getContactosData, ContactosData, sincronizarConfiguracoesPortalPhp } from '../data/municipalStore';
 
 export const Footer: React.FC = () => {
   const currentYear = new Date().getFullYear();
@@ -23,10 +23,14 @@ export const Footer: React.FC = () => {
       setContactos(updated);
     };
 
+    void sincronizarConfiguracoesPortalPhp().then(handleDataChanged);
+
     window.addEventListener('municipal_data_changed', handleDataChanged);
+    window.addEventListener('municipal_contactos_changed', handleDataChanged);
     window.addEventListener('storage', handleDataChanged);
     return () => {
       window.removeEventListener('municipal_data_changed', handleDataChanged);
+      window.removeEventListener('municipal_contactos_changed', handleDataChanged);
       window.removeEventListener('storage', handleDataChanged);
     };
   }, []);

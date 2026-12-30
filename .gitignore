@@ -6,3 +6,13 @@ coverage/
 *.log
 .env*
 !.env.example
+api/v1/config.local.php
+api/v1/contas_iniciais.local.php
+uploads/*
+!uploads/.htaccess
+!uploads/.gitkeep
+storage/private/*
+!storage/private/.htaccess
+!storage/private/.gitkeep
+CACUACO_ITTTIC_ANGOWEB_FINAL.zip
+

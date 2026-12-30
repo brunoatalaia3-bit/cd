@@ -181,7 +181,17 @@ export function normalizeUserFromPhp(
   mustChangePassword: boolean;
   permissoesMatriz: Record<string, Record<string, boolean>>;
 } {
-  const perfil = (u?.perfil_codigo || u?.perfil || u?.nivel_acesso || u?.nivel || 'gestor_direcao') as NivelAcesso;
+  const rawPerfil = String(u?.perfil_codigo || u?.perfil || u?.nivel_acesso || u?.nivel || '').trim().toLowerCase();
+  const perfil = (
+    rawPerfil === 'admin_tecnico' ||
+    rawPerfil === 'admin_adjunto' ||
+    rawPerfil === 'admin_auxiliar' ||
+    rawPerfil === 'administrador_tecnico' ||
+    rawPerfil === 'administrador_adjunto' ||
+    rawPerfil === 'administrador_auxiliar'
+      ? 'admin_auxiliar'
+      : rawPerfil
+  ) as NivelAcesso;
   const ambitoRaw = (u?.ambito || u?.ambitoTipo || 'municipio') as AmbitoTipo;
   const rawDirecaoId = u?.direcao_id ?? u?.direcaoId ?? null;
   const rawDeptId = u?.departamento_id ?? u?.departamentoId ?? null;
@@ -1081,7 +1091,7 @@ export function mapFaqFromPhp(row: any) {
     category: row.categoria || row.category || 'Geral',
     direcao_id: toPositiveInt(row.direcao_id),
     ordem: Number(row.ordem ?? 0),
-    status: normalizeTextToken(row.estado) === 'rascunho' ? 'Rascunho' : 'Publicado'
+    status: (normalizeTextToken(row.estado) === 'rascunho' ? 'Rascunho' : 'Publicado') as 'Publicado' | 'Rascunho'
   };
 }
 
@@ -1187,3 +1197,575 @@ export function normalizePortalImageUrl(rawUrl?: string | null): string {
   }
   return limpa;
 }
+
+// ============================================================================
+// CONTRATOS DOS MÓDULOS SETORIAIS (FASE 3: PROGRAMAS, OPERAÇÕES, AVISOS,
+// CONSELHOS, INDICADORES, LINKS DE SERVIÇOS DIGITAIS E AUDITORIA)
+// ============================================================================
+
+const DIRECAO_ALIAS_MAP: Record<string, string[]> = {
+  dme: ['educacao', 'dme', 'dmed'],
+  dms: ['saude', 'dms'],
+  dmttm: ['transportes', 'transporte', 'dmttm'],
+  dmiuh: ['infraestruturas', 'obras', 'urbanismo', 'dmiuh'],
+  dmagrs: ['ambiente', 'saneamento', 'dmagrs'],
+  dmea: ['energia', 'aguas', 'energia_aguas', 'dmea'],
+  dmpdei: ['promocao', 'comercio', 'economia', 'dmpdei'],
+  dmapp: ['agricultura', 'pescas', 'pecuaria', 'dmapp'],
+  dmf: ['fiscalizacao', 'seguranca', 'dmf'],
+  dmasctjd: ['social', 'acao_social', 'cultura', 'juventude', 'dmasctjd']
+};
+
+export function resolveCatalogDirecaoId(
+  catalogs: PhpCatalogs | undefined,
+  raw?: string | number | null
+): number | null {
+  const direct = toPositiveInt(raw);
+  if (direct !== null) return direct;
+  if (!catalogs || !Array.isArray(catalogs.direcoes) || catalogs.direcoes.length === 0) {
+    return null;
+  }
+  const token = normalizeTextToken(raw);
+  if (!token) return null;
+
+  // 1. Correspondência exata por código, slug ou nome
+  for (const d of catalogs.direcoes) {
+    const dId = toPositiveInt(d.id);
+    if (dId === null) continue;
+    if (
+      normalizeTextToken(d.codigo) === token ||
+      normalizeTextToken(d.slug) === token ||
+      normalizeTextToken(d.nome) === token
+    ) {
+      return dId;
+    }
+  }
+
+  // 2. Correspondência por aliases setoriais
+  const aliasGroup = Object.entries(DIRECAO_ALIAS_MAP).find(
+    ([sigla, list]) => sigla === token || list.includes(token)
+  );
+  const candidates = aliasGroup ? [aliasGroup[0], ...aliasGroup[1]] : [token];
+
+  for (const d of catalogs.direcoes) {
+    const dId = toPositiveInt(d.id);
+    if (dId === null) continue;
+    const cod = normalizeTextToken(d.codigo);
+    const slug = normalizeTextToken(d.slug);
+    const nome = normalizeTextToken(d.nome);
+    if (candidates.some((c) => cod === c || slug === c || nome.includes(c) || c.includes(cod))) {
+      return dId;
+    }
+  }
+
+  return null;
+}
+
+export function resolveCatalogDistritoId(
+  catalogs: PhpCatalogs | undefined,
+  raw?: string | number | null
+): number | null {
+  const direct = toPositiveInt(raw);
+  if (direct !== null) return direct;
+  if (!catalogs || !Array.isArray(catalogs.distritos) || catalogs.distritos.length === 0) {
+    return null;
+  }
+  const token = normalizeTextToken(raw);
+  if (!token) return null;
+
+  for (const dt of catalogs.distritos) {
+    const dtId = toPositiveInt(dt.id);
+    if (dtId === null) continue;
+    const cod = normalizeTextToken(dt.codigo);
+    const nome = normalizeTextToken(dt.nome);
+    if (cod === token || nome === token || nome.includes(token) || token.includes(nome)) {
+      return dtId;
+    }
+  }
+  return null;
+}
+
+export function inferTipoOperacaoFromDirecao(rawDirId?: string | number | null): string {
+  const token = normalizeTextToken(rawDirId);
+  if (token.includes('fisc') || token === 'dmf') return 'fiscalizacao';
+  if (token.includes('agri') || token.includes('pesc') || token === 'dmapp') return 'apoio_agricola';
+  if (token.includes('social') || token.includes('cult') || token === 'dmasctjd') return 'atividade_social';
+  if (token.includes('obra') || token.includes('infra') || token === 'dmiuh') return 'projeto_obra';
+  if (token.includes('energ') || token.includes('agua') || token === 'dmea') return 'manutencao_energia_agua';
+  if (token.includes('amb') || token.includes('sane') || token === 'dmagrs') return 'acao_ambiental';
+  return 'outra';
+}
+
+function normalizeDateIso(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const s = String(raw).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const ptMatch = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (ptMatch) return `${ptMatch[3]}-${ptMatch[2]}-${ptMatch[1]}`;
+  return undefined;
+}
+
+function formatIsoToPtDate(raw?: string | null): string {
+  if (!raw) return '';
+  const s = String(raw).trim();
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
+  return s;
+}
+
+function parseOrcamentoKz(raw?: string | number | null): number | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  const cleaned = String(raw).replace(/[^\d.,-]/g, '').replace(/\./g, '').replace(',', '.');
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function mapProgramaFromPhp(row: any): {
+  id: string;
+  nome: string;
+  descricao: string;
+  responsavel: string;
+  estado: 'Planeamento' | 'Em Execução' | 'Concluído' | 'Suspenso';
+  dataInicio: string;
+  dataFimEstimada: string;
+  percentualExecucao: number;
+  orcamentoKz?: string;
+  visibilidade: 'publico' | 'interno' | 'operacional';
+  direcaoId?: string;
+} {
+  const estMap: Record<string, 'Planeamento' | 'Em Execução' | 'Concluído' | 'Suspenso'> = {
+    planeado: 'Planeamento',
+    ativo: 'Em Execução',
+    concluido: 'Concluído',
+    suspenso: 'Suspenso'
+  };
+  const pctMap: Record<string, number> = {
+    planeado: 10,
+    ativo: 50,
+    concluido: 100,
+    suspenso: 25
+  };
+  const estRaw = normalizeTextToken(row?.estado || 'ativo');
+  const visRaw = normalizeTextToken(row?.visibilidade || 'publico');
+  const vis: 'publico' | 'interno' | 'operacional' =
+    visRaw === 'restrito' ? 'operacional' : visRaw === 'interno' ? 'interno' : 'publico';
+  const orcNum = row?.orcamento_kz !== null && row?.orcamento_kz !== undefined ? Number(row.orcamento_kz) : null;
+
+  return {
+    id: String(row?.id ?? row?.codigo_legado ?? ''),
+    nome: String(row?.titulo || row?.nome || 'Programa Setorial'),
+    descricao: String(row?.descricao || ''),
+    responsavel: String(row?.responsavel_nome || row?.direcao_nome || 'Direção Municipal'),
+    estado: estMap[estRaw] || 'Em Execução',
+    dataInicio: String(row?.data_inicio || '').slice(0, 10) || '',
+    dataFimEstimada: String(row?.data_fim || '').slice(0, 10) || '',
+    percentualExecucao: Number.isFinite(Number(row?.percentual_execucao))
+      ? Number(row.percentual_execucao)
+      : (pctMap[estRaw] ?? 50),
+    orcamentoKz: orcNum !== null && Number.isFinite(orcNum)
+      ? `${orcNum.toLocaleString('pt-PT')} Kz`
+      : undefined,
+    visibilidade: vis,
+    direcaoId: row?.direcao_id !== undefined && row?.direcao_id !== null ? String(row.direcao_id) : undefined
+  };
+}
+
+export function buildProgramaPhpPayload(
+  proj: any,
+  direcaoId: number | null,
+  distritoId?: number | null
+): Record<string, any> {
+  const estToken = normalizeTextToken(proj?.estado || 'ativo');
+  let estado = 'ativo';
+  if (estToken.includes('plane')) estado = 'planeado';
+  else if (estToken.includes('conclu')) estado = 'concluido';
+  else if (estToken.includes('suspen')) estado = 'suspenso';
+
+  const visToken = normalizeTextToken(proj?.visibilidade || 'publico');
+  const visibilidade =
+    visToken === 'operacional' ? 'restrito' : visToken === 'interno' ? 'interno' : 'publico';
+
+  const numericId = toPositiveInt(proj?.id);
+
+  return {
+    ...(numericId ? { id: numericId } : {}),
+    codigo_legado: !numericId && proj?.id ? String(proj.id) : undefined,
+    direcao_id: direcaoId ?? undefined,
+    area_tematica: String(proj?.area_tematica || proj?.categoria || 'geral'),
+    titulo: String(proj?.nome || proj?.titulo || '').trim(),
+    descricao: String(proj?.descricao || '').trim(),
+    publico_alvo: proj?.publico_alvo || undefined,
+    orcamento_kz: parseOrcamentoKz(proj?.orcamentoKz ?? proj?.orcamento_kz) ?? undefined,
+    beneficiarios_previstos: proj?.beneficiarios_previstos ? Number(proj.beneficiarios_previstos) : undefined,
+    distrito_id: distritoId ?? undefined,
+    data_inicio: normalizeDateIso(proj?.dataInicio ?? proj?.data_inicio),
+    data_fim: normalizeDateIso(proj?.dataFimEstimada ?? proj?.data_fim),
+    estado,
+    visibilidade
+  };
+}
+
+export function mapOperacaoFromPhp(row: any): {
+  id: string;
+  titulo: string;
+  descricao: string;
+  localOuInstituicao: string;
+  prioridade: 'Baixa' | 'Média' | 'Alta' | 'Urgente';
+  estado: 'Pendente' | 'Em Análise' | 'Em Execução' | 'Resolvido';
+  dataRegisto: string;
+  responsavel?: string;
+  visibilidade: 'publico' | 'interno' | 'operacional';
+  tipoOperacao?: string;
+  progressoPct?: number;
+  direcaoId?: string;
+} {
+  const estMap: Record<string, 'Pendente' | 'Em Análise' | 'Em Execução' | 'Resolvido'> = {
+    agendada: 'Pendente',
+    em_curso: 'Em Execução',
+    concluida: 'Resolvido',
+    cancelada: 'Em Análise'
+  };
+  const estRaw = normalizeTextToken(row?.estado || 'agendada');
+  const visRaw = normalizeTextToken(row?.visibilidade || 'interno');
+  const vis: 'publico' | 'interno' | 'operacional' =
+    visRaw === 'restrito' ? 'operacional' : visRaw === 'publico' ? 'publico' : 'interno';
+  const loc = [row?.distrito_nome, row?.bairro_nome, row?.local_detalhe].filter(Boolean).join(' — ');
+
+  return {
+    id: String(row?.id ?? row?.codigo_legado ?? ''),
+    titulo: String(row?.titulo || 'Operação Setorial'),
+    descricao: String(row?.descricao || row?.resultado || ''),
+    localOuInstituicao: loc || 'Município de Cacuaco',
+    prioridade: 'Média',
+    estado: estMap[estRaw] || 'Pendente',
+    dataRegisto: String(row?.data_inicio || row?.criado_em || '').slice(0, 10),
+    responsavel: row?.responsavel_nome || row?.direcao_nome || undefined,
+    visibilidade: vis,
+    tipoOperacao: row?.tipo_operacao || undefined,
+    progressoPct: Number.isFinite(Number(row?.progresso_pct)) ? Number(row.progresso_pct) : 0,
+    direcaoId: row?.direcao_id !== undefined && row?.direcao_id !== null ? String(row.direcao_id) : undefined
+  };
+}
+
+export function buildOperacaoPhpPayload(
+  ocorr: any,
+  direcaoId: number | null,
+  extra?: { tipoOperacao?: string; distritoId?: number | null; bairroId?: number | null }
+): Record<string, any> {
+  const estToken = normalizeTextToken(ocorr?.estado || 'agendada');
+  let estado = 'agendada';
+  if (estToken.includes('curso') || estToken.includes('execu')) estado = 'em_curso';
+  else if (estToken.includes('conclu') || estToken.includes('resolv')) estado = 'concluida';
+  else if (estToken.includes('cancel')) estado = 'cancelada';
+
+  const visToken = normalizeTextToken(ocorr?.visibilidade || 'interno');
+  const visibilidade =
+    visToken === 'operacional' ? 'restrito' : visToken === 'publico' ? 'publico' : 'interno';
+
+  const numericId = toPositiveInt(ocorr?.id);
+  const tipo = extra?.tipoOperacao || ocorr?.tipo_operacao || inferTipoOperacaoFromDirecao(direcaoId);
+
+  return {
+    ...(numericId ? { id: numericId } : {}),
+    codigo_legado: !numericId && ocorr?.id ? String(ocorr.id) : undefined,
+    direcao_id: direcaoId ?? undefined,
+    tipo_operacao: tipo,
+    titulo: String(ocorr?.titulo || '').trim(),
+    descricao: String(ocorr?.descricao || '').trim(),
+    distrito_id: extra?.distritoId ?? undefined,
+    bairro_id: extra?.bairroId ?? undefined,
+    local_detalhe: String(ocorr?.localOuInstituicao || ocorr?.local_detalhe || '').trim() || undefined,
+    data_inicio: normalizeDateIso(ocorr?.dataRegisto ?? ocorr?.data_inicio),
+    progresso_pct: Number.isFinite(Number(ocorr?.progresso_pct))
+      ? Math.max(0, Math.min(100, Number(ocorr.progresso_pct)))
+      : (estado === 'concluida' ? 100 : estado === 'em_curso' ? 50 : 0),
+    resultado: ocorr?.resultado || undefined,
+    estado,
+    visibilidade
+  };
+}
+
+export function mapAvisoFromPhp(row: any): {
+  id: string;
+  direcaoId: string;
+  direcaoNome?: string;
+  titulo: string;
+  conteudo: string;
+  prioridade: 'normal' | 'alta' | 'urgente';
+  estado: 'rascunho' | 'publicado' | 'expirado';
+  visibilidade: 'publico' | 'interno';
+  publicarEm?: string;
+} {
+  return {
+    id: String(row?.id ?? ''),
+    direcaoId: String(row?.direcao_id ?? ''),
+    direcaoNome: row?.direcao_nome || undefined,
+    titulo: String(row?.titulo || ''),
+    conteudo: String(row?.conteudo || ''),
+    prioridade: (['normal', 'alta', 'urgente'].includes(row?.prioridade) ? row.prioridade : 'normal'),
+    estado: (['rascunho', 'publicado', 'expirado'].includes(row?.estado) ? row.estado : 'rascunho'),
+    visibilidade: row?.visibilidade === 'interno' ? 'interno' : 'publico',
+    publicarEm: row?.publicar_em || row?.criado_em || undefined
+  };
+}
+
+export function buildAvisoPhpPayload(aviso: any, direcaoId: number | null): Record<string, any> {
+  const numericId = toPositiveInt(aviso?.id);
+  return {
+    ...(numericId ? { id: numericId } : {}),
+    codigo_legado: !numericId && aviso?.id ? String(aviso.id) : undefined,
+    direcao_id: direcaoId ?? undefined,
+    titulo: String(aviso?.titulo || '').trim(),
+    conteudo: String(aviso?.conteudo || '').trim(),
+    prioridade: ['normal', 'alta', 'urgente'].includes(aviso?.prioridade) ? aviso.prioridade : 'normal',
+    estado: ['rascunho', 'publicado', 'expirado'].includes(aviso?.estado) ? aviso.estado : 'publicado',
+    visibilidade: aviso?.visibilidade === 'interno' ? 'interno' : 'publico'
+  };
+}
+
+export function mapOcorrenciaConselhoFromPhp(row: any): {
+  id: string;
+  codigo: string;
+  data: string;
+  hora: string;
+  conselhoOrigem: string;
+  tipoConselho: 'CMAC' | 'Conselho_Distrital' | 'Comissao_Moradores' | 'Autoridade_Tradicional';
+  distrito: string;
+  bairro: string;
+  assunto: string;
+  descricao: string;
+  impactoEstimado: string;
+  direcaoTutelar: string;
+  direcaoSigla: string;
+  prioridade: 'Urgente' | 'Alta' | 'Média' | 'Baixa';
+  estado: 'Auscultado_Conselho' | 'Deliberado' | 'Encaminhado_Tutela' | 'Em_Intervencao' | 'Resolvido';
+  deliberacaoConselho: string;
+  despachoAdministrador?: string;
+  dataUltimaAtualizacao: string;
+  responsavelAcompanhamento: string;
+  actaReuniaoNumero?: string;
+} {
+  const prioMap: Record<string, 'Urgente' | 'Alta' | 'Média' | 'Baixa'> = {
+    critica: 'Urgente',
+    urgente: 'Urgente',
+    alta: 'Alta',
+    media: 'Média',
+    baixa: 'Baixa'
+  };
+  const estMap: Record<string, 'Auscultado_Conselho' | 'Deliberado' | 'Encaminhado_Tutela' | 'Em_Intervencao' | 'Resolvido'> = {
+    auscultado_conselho: 'Auscultado_Conselho',
+    deliberado: 'Deliberado',
+    encaminhado_tutela: 'Encaminhado_Tutela',
+    em_intervencao: 'Em_Intervencao',
+    resolvido: 'Resolvido'
+  };
+  const conselhoCod = String(row?.conselho_codigo || row?.conselho_sigla || 'CMAC').toUpperCase();
+  const tipoConselho: 'CMAC' | 'Conselho_Distrital' | 'Comissao_Moradores' | 'Autoridade_Tradicional' =
+    conselhoCod.includes('CMAC') ? 'CMAC'
+      : conselhoCod.includes('DIST') || conselhoCod.includes('CACC') ? 'Conselho_Distrital'
+        : conselhoCod.includes('AUTOR') ? 'Autoridade_Tradicional'
+          : 'Comissao_Moradores';
+  const criadoEm = String(row?.criado_em || '');
+  const horaMatch = criadoEm.match(/\s(\d{2}:\d{2})/);
+
+  return {
+    id: String(row?.id ?? ''),
+    codigo: String(row?.codigo_legado || `OC-${conselhoCod}-${row?.id ?? '0'}`),
+    data: formatIsoToPtDate(row?.data_auscultacao || criadoEm) || new Date().toLocaleDateString('pt-PT'),
+    hora: horaMatch ? horaMatch[1] : '09:00',
+    conselhoOrigem: String(row?.conselho_nome || conselhoCod),
+    tipoConselho,
+    distrito: String(row?.distrito_nome || 'Cacuaco Sede'),
+    bairro: String(row?.bairro_nome || 'Sede'),
+    assunto: String(row?.titulo || ''),
+    descricao: String(row?.descricao || ''),
+    impactoEstimado: String(row?.impacto_estimado || 'Comunidade local'),
+    direcaoTutelar: String(row?.direcao_tutela_nome || 'Administração Municipal de Cacuaco'),
+    direcaoSigla: String(row?.conselho_sigla || 'AMC'),
+    prioridade: prioMap[normalizeTextToken(row?.prioridade)] || 'Média',
+    estado: estMap[normalizeTextToken(row?.estado)] || 'Auscultado_Conselho',
+    deliberacaoConselho: String(row?.parecer_deliberacao || ''),
+    despachoAdministrador: row?.parecer_deliberacao || undefined,
+    dataUltimaAtualizacao: formatIsoToPtDate(row?.atualizado_em || criadoEm),
+    responsavelAcompanhamento: String(row?.responsavel_nome || row?.direcao_tutela_nome || 'Gabinete do Administrador'),
+    actaReuniaoNumero: row?.codigo_legado || undefined
+  };
+}
+
+export function buildOcorrenciaConselhoPhpPayload(
+  item: any,
+  conselhos: Array<{ id: number | string; codigo?: string; sigla?: string }>,
+  catalogs?: PhpCatalogs
+): Record<string, any> {
+  const numericId = toPositiveInt(item?.id);
+  const prioToken = normalizeTextToken(item?.prioridade || 'media');
+  const prioridade =
+    prioToken === 'urgente' || prioToken === 'critica' ? 'critica'
+      : prioToken === 'alta' ? 'alta'
+        : prioToken === 'baixa' ? 'baixa'
+          : 'media';
+
+  const estToken = normalizeTextToken(item?.estado || 'auscultado_conselho');
+  const estado = ['auscultado_conselho', 'deliberado', 'encaminhado_tutela', 'em_intervencao', 'resolvido'].includes(estToken)
+    ? estToken
+    : 'auscultado_conselho';
+
+  const tipoToken = normalizeTextToken(item?.tipoConselho || 'cmac');
+  const matchedConselho = conselhos.find((c) => {
+    const cod = normalizeTextToken(c.codigo || c.sigla);
+    if (tipoToken === 'cmac') return cod.includes('cmac');
+    if (tipoToken.includes('dist')) return cod.includes('cacc') || cod.includes('dist');
+    return cod.includes('cmpc') || cod.includes('cmac');
+  }) || conselhos[0];
+
+  const direcaoTutelaId = resolveCatalogDirecaoId(catalogs, item?.direcaoSigla || item?.direcaoTutelar);
+  const distritoId = resolveCatalogDistritoId(catalogs, item?.distrito);
+
+  return {
+    ...(numericId ? { id: numericId } : {}),
+    codigo_legado: item?.codigo ? String(item.codigo) : (!numericId && item?.id ? String(item.id) : undefined),
+    conselho_id: matchedConselho ? toPositiveInt(matchedConselho.id) ?? undefined : undefined,
+    conselho_codigo: matchedConselho?.codigo || (tipoToken === 'cmac' ? 'CMAC' : 'CACC'),
+    titulo: String(item?.assunto || item?.titulo || '').trim(),
+    descricao: String(item?.descricao || '').trim(),
+    prioridade,
+    estado,
+    direcao_tutela_id: direcaoTutelaId ?? undefined,
+    distrito_id: distritoId ?? undefined,
+    parecer_deliberacao: String(item?.despachoAdministrador || item?.deliberacaoConselho || '').trim() || undefined,
+    data_auscultacao: normalizeDateIso(item?.data)
+  };
+}
+
+export function mapIndicadorFromPhp(row: any): {
+  id: string;
+  label: string;
+  valor: string | number;
+  unidade?: string;
+  tipo: 'publico' | 'interno' | 'operacional';
+  descricao?: string;
+  direcaoId?: string;
+  escopo?: string;
+} {
+  return {
+    id: String(row?.chave || row?.id || ''),
+    label: String(row?.rotulo || row?.chave || ''),
+    valor: row?.valor_base ?? 0,
+    unidade: row?.unidade || undefined,
+    tipo: row?.visibilidade === 'interno' ? 'interno' : 'publico',
+    descricao: row?.periodo_referencia ? `Período: ${row.periodo_referencia}` : undefined,
+    direcaoId: row?.direcao_id !== undefined && row?.direcao_id !== null ? String(row.direcao_id) : undefined,
+    escopo: row?.escopo || 'direcao'
+  };
+}
+
+export function buildIndicadorPhpPayload(
+  ind: any,
+  direcaoId: number | null,
+  escopo: 'global_portal' | 'direcao' = 'direcao'
+): Record<string, any> {
+  const rawKey = String(ind?.chave || ind?.id || 'indicador')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_.-]+/g, '_')
+    .replace(/^_+|_+$/g, '') || 'indicador';
+  const numVal = typeof ind?.valor === 'number'
+    ? ind.valor
+    : Number(String(ind?.valor ?? '0').replace(/[^\d.,-]/g, '').replace(/\./g, '').replace(',', '.'));
+
+  return {
+    escopo,
+    direcao_id: escopo === 'direcao' ? (direcaoId ?? undefined) : undefined,
+    chave: rawKey.slice(0, 80),
+    rotulo: String(ind?.label || ind?.rotulo || rawKey).trim().slice(0, 140),
+    valor_base: Number.isFinite(numVal) ? numVal : 0,
+    unidade: ind?.unidade ? String(ind.unidade).slice(0, 40) : undefined,
+    auto_sync: ind?.auto_sync !== undefined ? Boolean(ind.auto_sync) : false,
+    periodo_referencia: String(ind?.periodo_referencia || 'atual').slice(0, 20),
+    visibilidade: ind?.tipo === 'interno' || ind?.visibilidade === 'interno' ? 'interno' : 'publico',
+    ordem: Number.isFinite(Number(ind?.ordem)) ? Math.max(0, Number(ind.ordem)) : 0
+  };
+}
+
+export interface LinkServicoDigitalItem {
+  codigo: string;
+  grupo: string;
+  titulo: string;
+  descricao: string;
+  urlDestino: string;
+  tipoCartao: 'link_externo' | 'aviso_informativo';
+  iconeNome?: string;
+  ordem: number;
+  ativo: boolean;
+}
+
+export function mapLinkServicoFromPhp(row: any): LinkServicoDigitalItem {
+  return {
+    codigo: String(row?.codigo || ''),
+    grupo: String(row?.grupo || 'secretaria_geral'),
+    titulo: String(row?.titulo || ''),
+    descricao: String(row?.descricao || ''),
+    urlDestino: String(row?.url_destino || '#'),
+    tipoCartao: row?.tipo_cartao === 'aviso_informativo' ? 'aviso_informativo' : 'link_externo',
+    iconeNome: row?.icone_nome || undefined,
+    ordem: Number.isFinite(Number(row?.ordem)) ? Number(row.ordem) : 0,
+    ativo: row?.ativo === undefined ? true : Boolean(Number(row.ativo))
+  };
+}
+
+export function buildLinkServicoPhpPayload(
+  link: Partial<LinkServicoDigitalItem>,
+  direcaoId?: number | null
+): Record<string, any> {
+  return {
+    codigo: String(link.codigo || '').trim(),
+    grupo: String(link.grupo || 'secretaria_geral').trim(),
+    titulo: String(link.titulo || '').trim(),
+    descricao: String(link.descricao || '').trim() || undefined,
+    url_destino: String(link.urlDestino || '#').trim(),
+    tipo_cartao: link.tipoCartao === 'aviso_informativo' ? 'aviso_informativo' : 'link_externo',
+    icone_nome: link.iconeNome || undefined,
+    direcao_id: direcaoId ?? undefined,
+    ordem: Number.isFinite(Number(link.ordem)) ? Math.max(0, Number(link.ordem)) : 0,
+    ativo: link.ativo !== undefined ? Boolean(link.ativo) : true
+  };
+}
+
+export function mapAuditoriaLogFromPhp(row: any): {
+  id: number;
+  utilizador: string;
+  perfil: string;
+  modulo: string;
+  acao: string;
+  data: string;
+  hora: string;
+  ip: string;
+  estado: 'Sucesso' | 'Alerta' | 'Bloqueado';
+  detalhe?: string;
+} {
+  const criado = String(row?.criado_em || '');
+  const horaMatch = criado.match(/\s(\d{2}:\d{2})/);
+  const acaoUpper = String(row?.acao || '').toUpperCase();
+  const estado: 'Sucesso' | 'Alerta' | 'Bloqueado' =
+    acaoUpper.includes('BLOQUE') || acaoUpper.includes('NEGAD') || acaoUpper.includes('FALH')
+      ? 'Bloqueado'
+      : acaoUpper.includes('ELIMIN') || acaoUpper.includes('ALERT') || acaoUpper.includes('REJEIT')
+        ? 'Alerta'
+        : 'Sucesso';
+  return {
+    id: Number(row?.id || 0),
+    utilizador: String(row?.utilizador_nome || row?.utilizador_email || 'Sistema'),
+    perfil: String(row?.utilizador_email || 'Utilizador Autenticado'),
+    modulo: String(row?.modulo || 'sistema'),
+    acao: String(row?.resumo || row?.acao || 'Operação registada'),
+    data: formatIsoToPtDate(criado) || new Date().toLocaleDateString('pt-PT'),
+    hora: horaMatch ? horaMatch[1] : '00:00',
+    ip: String(row?.ip_origem || '—'),
+    estado,
+    detalhe: row?.detalhe_novo
+      ? (typeof row.detalhe_novo === 'string' ? row.detalhe_novo : JSON.stringify(row.detalhe_novo))
+      : undefined
+  };
+}
+

@@ -26,14 +26,26 @@ try {
     $scopeOr[] = '(n.utilizador_id IS NULL AND n.direcao_id IS NULL AND n.perfil_id = :sc_perfil)';
     $params[':sc_perfil'] = $user['perfil_id'];
 
+    $useNotifLeituras = tableExistsSafe($db, 'notificacao_leituras');
+    $isReadExpr = $useNotifLeituras
+        ? 'CASE WHEN n.utilizador_id IS NULL THEN IF(nl.id IS NOT NULL, 1, 0) ELSE n.lida END'
+        : 'n.lida';
+    $joinSql = $useNotifLeituras
+        ? 'LEFT JOIN notificacao_leituras nl ON nl.notificacao_id = n.id AND nl.utilizador_id = :nl_uid'
+        : '';
+
     $where = ['(' . implode(' OR ', $scopeOr) . ')'];
     if ($apenasNaoLidas) {
-        $where[] = 'n.lida = 0';
+        $where[] = "({$isReadExpr}) = 0";
     }
     $whereSql = implode(' AND ', $where);
 
-    $countStmt = $db->prepare("SELECT COUNT(*) FROM notificacoes n WHERE {$whereSql}");
-    $countStmt->execute($params);
+    $countParams = $params;
+    if ($useNotifLeituras) {
+        $countParams[':nl_uid'] = $user['id'];
+    }
+    $countStmt = $db->prepare("SELECT COUNT(*) FROM notificacoes n {$joinSql} WHERE {$whereSql}");
+    $countStmt->execute($countParams);
     $total = (int)$countStmt->fetchColumn();
 
     $unreadParams = [];
@@ -45,22 +57,32 @@ try {
     }
     $unreadScope[] = '(n.utilizador_id IS NULL AND n.direcao_id IS NULL AND n.perfil_id = :u_perfil)';
     $unreadParams[':u_perfil'] = $user['perfil_id'];
+    if ($useNotifLeituras) {
+        $unreadParams[':nl_uid'] = $user['id'];
+    }
+    $unreadJoin = $useNotifLeituras
+        ? 'LEFT JOIN notificacao_leituras nl ON nl.notificacao_id = n.id AND nl.utilizador_id = :nl_uid'
+        : '';
 
     $unreadStmt = $db->prepare(
-        'SELECT COUNT(*) FROM notificacoes n WHERE (' . implode(' OR ', $unreadScope) . ') AND n.lida = 0'
+        "SELECT COUNT(*) FROM notificacoes n {$unreadJoin} WHERE (" . implode(' OR ', $unreadScope) . ") AND ({$isReadExpr}) = 0"
     );
     $unreadStmt->execute($unreadParams);
     $naoLidasTotal = (int)$unreadStmt->fetchColumn();
 
+    $readAtExpr = $useNotifLeituras
+        ? 'CASE WHEN n.utilizador_id IS NULL THEN nl.lida_em ELSE n.lida_em END'
+        : 'n.lida_em';
+
     $stmt = $db->prepare(
         "SELECT n.id, n.utilizador_id, n.direcao_id, n.perfil_id, n.titulo, n.mensagem,
-                n.nivel, n.entidade_tipo, n.entidade_id, n.lida, n.lida_em, n.criado_em
-         FROM notificacoes n
+                n.nivel, n.entidade_tipo, n.entidade_id, ({$isReadExpr}) AS lida, ({$readAtExpr}) AS lida_em, n.criado_em
+         FROM notificacoes n {$joinSql}
          WHERE {$whereSql}
-         ORDER BY n.lida ASC, n.id DESC
+         ORDER BY ({$isReadExpr}) ASC, n.id DESC
          LIMIT :lim OFFSET :off"
     );
-    foreach ($params as $k => $v) {
+    foreach ($countParams as $k => $v) {
         $stmt->bindValue($k, $v, PDO::PARAM_INT);
     }
     $stmt->bindValue(':lim', $pag['limit'], PDO::PARAM_INT);

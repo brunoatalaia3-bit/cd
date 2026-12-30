@@ -11,7 +11,6 @@ import {
   CentralGalleryItem 
 } from '../../data/municipalStore';
 import { uploadImagemOtimizada } from '../../utils/imageOptimizer';
-import { isPhpModuleEnabled } from '../../services/phpApiClient';
 import {
   apiUploadImagem,
   apiListarGaleriaPhp,
@@ -59,7 +58,7 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
 
   const loadGallery = async () => {
     const baseAggregated = getAggregatedGallery();
-    if (isPhpModuleEnabled('galeria')) {
+    if (true) {
       try {
         const res = await apiListarGaleriaPhp();
         const mappedPhp = Array.isArray(res?.data) ? res.data.map(mapGaleriaItemFromPhp) as CentralGalleryItem[] : [];
@@ -131,7 +130,7 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
       return;
     }
 
-    if (isPhpModuleEnabled('galeria')) {
+    if (true) {
       if (!novaFotoDocId) {
         onShowFeedback('Carregue a fotografia pelo seletor acima para associar o documento oficial no servidor PHP.');
         return;
@@ -196,7 +195,7 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
       onShowFeedback('Ação Bloqueada: Apenas o Administrador da Plataforma Digital pode aprovar fotografias para publicação oficial.');
       return;
     }
-    if (isPhpModuleEnabled('galeria')) {
+    if (true) {
       const target = directItems.find(p => p.id === id);
       if (!target) return;
       try {
@@ -221,7 +220,7 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
       return;
     }
     if (confirm('Deseja rejeitar e remover esta proposta de fotografia?')) {
-      if (isPhpModuleEnabled('galeria')) {
+      if (true) {
         try {
           await apiEliminarGaleriaPhp(id);
           await loadGallery();
@@ -246,7 +245,7 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
     }
 
     if (confirm('Tem a certeza que deseja eliminar esta fotografia da Galeria Central?')) {
-      if (isPhpModuleEnabled('galeria')) {
+      if (true) {
         try {
           await apiEliminarGaleriaPhp(id);
           await loadGallery();
@@ -295,74 +294,61 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
       
-      {/* BANNER DE SUPERVISÃO INSTITUCIONAL OU GOVERNANÇA EDITORIAL */}
+      {/* INFORMAÇÃO CONTEXTUAL / GOVERNANÇA EDITORIAL */}
       {isAdminSupervisor && (
-        <div className="p-4 bg-gradient-to-r from-amber-50 via-yellow-50 to-orange-50 border border-amber-200 rounded-2xl flex flex-col sm:flex-row items-start gap-3.5 shadow-xs">
-          <div className="p-2 bg-amber-500 text-slate-950 rounded-xl shrink-0 mt-0.5 shadow-xs">
-            <ShieldAlert className="w-5 h-5" />
+        <div className="p-4 bg-white border border-slate-200 border-l-4 border-l-amber-500 rounded-xl flex items-start gap-3">
+          <div className="p-2 bg-amber-50 text-amber-700 rounded-lg shrink-0 mt-0.5">
+            <ShieldAlert className="w-4 h-4" />
           </div>
-          <div className="text-xs space-y-1 text-slate-800">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-extrabold text-amber-900 uppercase tracking-wide">
-                Modo de Supervisão Institucional
-              </span>
-              <span className="bg-amber-100 text-amber-900 font-bold px-2 py-0.5 rounded text-[10px]">
-                Apenas o Administrador da Plataforma Digital posta e publica oficialmente
-              </span>
-            </div>
-            <p className="text-slate-700 leading-relaxed font-medium">
-              A postagem, curadoria técnica e publicação de fotografias na <strong>Galeria Oficial do Portal de Cacuaco</strong> é de <strong>competência exclusiva do Administrador da Plataforma Digital</strong>. Como Administrador, dispõe de acesso integral de consulta e supervisão sobre todo o acervo.
+          <div className="text-xs space-y-1 text-slate-700">
+            <p className="font-bold text-slate-900">
+              Supervisão Institucional · Publicação exclusiva do Administrador da Plataforma Digital
+            </p>
+            <p className="text-slate-600 leading-relaxed">
+              A postagem e curadoria de fotografias na <strong>Galeria Oficial do Portal de Cacuaco</strong> são da competência do Administrador da Plataforma Digital.
             </p>
           </div>
         </div>
       )}
 
       {!isContentManager && !isAdminSupervisor && !isVisualizador && (
-        <div className="p-4 bg-gradient-to-r from-blue-50 via-sky-50 to-indigo-50 border border-blue-200 rounded-2xl flex flex-col sm:flex-row items-start gap-3.5 shadow-xs">
-          <div className="p-2 bg-[#1054A3] text-white rounded-xl shrink-0 mt-0.5">
-            <ImageIcon className="w-5 h-5" />
+        <div className="p-4 bg-white border border-slate-200 border-l-4 border-l-[#1054A3] rounded-xl flex items-start gap-3">
+          <div className="p-2 bg-blue-50 text-[#1054A3] rounded-lg shrink-0 mt-0.5">
+            <ImageIcon className="w-4 h-4" />
           </div>
-          <div className="text-xs space-y-1 text-slate-800">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-extrabold text-[#1054A3] uppercase tracking-wide">
-                Galeria Oficial do Município de Cacuaco
-              </span>
-              <span className="bg-blue-100 text-[#1054A3] font-bold px-2 py-0.5 rounded text-[10px]">
-                Direção / Operador → Administrador da Plataforma Digital
-              </span>
-            </div>
-            <p className="text-slate-600 leading-relaxed font-medium">
-              As fotografias submetidas pelas Direções Municipais são encaminhadas diretamente ao <strong>Administrador da Plataforma Digital</strong>. Apenas o Administrador da Plataforma Digital tem permissão para validar e publicar oficialmente as imagens na Galeria Pública do Portal.
+          <div className="text-xs space-y-1 text-slate-700">
+            <p className="font-bold text-slate-900">
+              Galeria Oficial · Submissão para o Administrador da Plataforma Digital
+            </p>
+            <p className="text-slate-600 leading-relaxed">
+              As fotografias submetidas pelas Direções Municipais passam pela revisão editorial do Administrador da Plataforma Digital antes da publicação.
             </p>
           </div>
         </div>
       )}
 
-      {/* SEÇÃO DE FOTOGRAFIAS PENDENTES DE MODERAÇÃO (EXCLUSIVO ADMINISTRADOR DA PLATAFORMA DIGITAL) */}
+      {/* SEÇÃO DE FOTOGRAFIAS PENDENTES DE MODERAÇÃO */}
       {isContentManager && pendingPhotos.length > 0 && (
-        <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-5 space-y-3 shadow-xs">
+        <div className="bg-white border border-amber-300 rounded-2xl p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2">
-              <div className="p-1.5 bg-amber-500 text-slate-950 rounded-lg">
+              <div className="p-1.5 bg-amber-50 text-amber-700 border border-amber-200 rounded-lg">
                 <Clock className="w-4 h-4" />
               </div>
               <div>
-                <h4 className="text-sm font-extrabold text-amber-950 uppercase tracking-wide">
-                  Propostas de Fotografias Pendentes de Validação ({pendingPhotos.length})
+                <h4 className="text-sm font-bold text-slate-900">
+                  Propostas de Fotografias Pendentes ({pendingPhotos.length})
                 </h4>
-                <p className="text-xs text-amber-800/80">
-                  Submetidas pelas Direções Municipais. Apenas o Administrador da Plataforma Digital pode aprovar para publicação no portal.
+                <p className="text-xs text-slate-500">
+                  Submetidas pelas Direções Municipais para aprovação no portal.
                 </p>
               </div>
             </div>
-            <span className="text-[11px] font-bold text-amber-900 bg-amber-200/80 px-2.5 py-0.5 rounded-full">
-              Curadoria Editorial
-            </span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 pt-2">
             {pendingPhotos.map((photo) => (
-              <div key={photo.id} className="bg-white border border-amber-200 rounded-xl p-3 flex flex-col justify-between space-y-2 shadow-xs">
+              <div key={photo.id} className="bg-white border border-slate-200 rounded-xl p-3 flex flex-col justify-between space-y-2">
                 <div className="aspect-video w-full rounded-lg overflow-hidden bg-slate-100">
                   <img src={photo.fotoUrl} alt={photo.titulo} className="w-full h-full object-cover" />
                 </div>
@@ -372,15 +358,17 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
                 </div>
                 <div className="flex items-center gap-2 pt-1 border-t border-slate-100">
                   <button
+                    type="button"
                     onClick={() => handleApprovePendingPhoto(photo.id)}
-                    className="flex-1 py-1.5 px-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition-all"
+                    className="flex-1 py-1.5 px-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors"
                   >
                     <Check className="w-3.5 h-3.5" />
                     <span>Aprovar & Publicar</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleRejectPendingPhoto(photo.id)}
-                    className="py-1.5 px-2 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-lg text-xs font-bold cursor-pointer transition-all"
+                    className="py-1.5 px-2 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-lg text-xs font-bold cursor-pointer transition-colors"
                     title="Rejeitar Foto"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -393,22 +381,23 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
       )}
 
       {/* Cabeçalho da Secção */}
-      <div className="bg-white p-5 border border-slate-200 rounded-2xl shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
+      <div className="bg-white p-4 sm:p-5 border border-slate-200 rounded-2xl space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <ImageIcon className="w-5 h-5 text-[#1054A3]" />
-              <h3 className="text-base font-extrabold text-[#1054A3] uppercase tracking-wide">
+              <ImageIcon className="w-4 h-4 text-[#1054A3] shrink-0" />
+              <h3 className="text-sm sm:text-base font-bold text-slate-900">
                 Galeria Central Unificada de Cacuaco
               </h3>
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              Repositório central de todas as fotografias públicas: Administração, Direções, Escolas, Hospitais e Eventos.
+              Repositório central de fotografias públicas: Administração, Direções, Escolas, Hospitais e Eventos.
             </p>
           </div>
 
           {isContentManager ? (
             <button
+              type="button"
               onClick={() => {
                 setNovaFotoTitulo('');
                 setNovaFotoUrl('');
@@ -416,18 +405,19 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
                 setNovaFotoOrigem('Galeria Municipal Central');
                 setShowAddModal(true);
               }}
-              className="px-4 py-2.5 bg-[#1054A3] hover:bg-blue-700 active:scale-[0.99] text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-xs flex items-center justify-center gap-2 cursor-pointer transition-all shrink-0"
+              className="w-full sm:w-auto px-4 py-2.5 bg-[#1054A3] hover:bg-blue-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors shrink-0"
             >
-              <Plus className="w-4 h-4 text-amber-400" />
+              <Plus className="w-4 h-4" />
               <span>Publicar Foto na Galeria</span>
             </button>
           ) : isAdminSupervisor ? (
-            <span className="px-3 py-2 bg-slate-100 border border-slate-200 text-slate-600 rounded-xl text-xs font-bold flex items-center gap-1.5 shrink-0">
-              <Lock className="w-3.5 h-3.5 text-amber-500" />
-              <span>Supervisão: Postagem via Administrador da Plataforma Digital</span>
+            <span className="px-3 py-2 bg-slate-100 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold flex items-center gap-1.5 shrink-0">
+              <Lock className="w-3.5 h-3.5 text-amber-600" />
+              <span>Supervisão</span>
             </span>
           ) : isVisualizador ? null : (
             <button
+              type="button"
               onClick={() => {
                 setNovaFotoTitulo('');
                 setNovaFotoUrl('');
@@ -435,10 +425,10 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
                 setNovaFotoOrigem(currentUser?.areaSetorial || 'Direção Municipal');
                 setShowAddModal(true);
               }}
-              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white font-medium text-xs rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all shrink-0"
+              className="w-full sm:w-auto px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors shrink-0"
             >
               <Send className="w-4 h-4" />
-              <span>Sugerir Foto ao Administrador da Plataforma Digital</span>
+              <span>Sugerir Fotografia</span>
             </button>
           )}
         </div>
@@ -646,7 +636,7 @@ export const AdminGaleria: React.FC<AdminGaleriaProps> = ({ onShowFeedback, curr
                     type="text" 
                     value={novaFotoUrl}
                     onChange={(e) => setNovaFotoUrl(e.target.value)}
-                    placeholder="Ex: /uploads/foto.webp ou /IMG-20260703-WA0032.jpg"
+                    placeholder="Ex: /api/v1/documentos/download.php?id=..."
                     className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs focus:outline-none focus:border-[#1054A3]"
                   />
                 </div>

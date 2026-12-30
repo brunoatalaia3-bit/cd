@@ -1,18 +1,19 @@
 /**
- * Utilitário de Otimização e Compressão Automática de Imagens (Client-Side & Server)
- * 
+ * Utilitário de Otimização e Compressão Automática de Imagens (Client-Side & Upload PHP)
+ *
  * Regras estritas:
- * 1. O utilizador apenas seleciona e envia a imagem, sem intervenção manual.
- * 2. Redimensionamento proporcional, compressão bicúbica e conversão para WebP.
- * 3. Envio seguro para a pasta uploads/{subpasta}/ e gravação apenas do caminho relativo no MySQL.
- * 4. Nunca guardar imagens em Base64 ou LocalStorage para não degradar a memória móvel.
- * 5. Presets dimensionais contextuais para notícias, banners, galerias, instituições e avatares.
+ * 1. Redimensionamento proporcional, compressão bicúbica e conversão para WebP no cliente.
+ * 2. Envio direto para a API PHP (/api/v1/documentos/upload.php) e armazenamento em disco/MySQL.
+ * 3. Nunca guardar imagens em Base64 ou LocalStorage como persistência de negócio.
  */
 
-import { isPhpModuleEnabled, phpUploadDocument, getDocumentoDownloadUrl } from '../services/phpApiClient';
+import { phpUploadDocument, getDocumentoDownloadUrl } from '../services/phpApiClient';
 import { normalizePortalImageUrl } from '../services/phpContracts';
 
-export type ImagePresetType = 
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const MAX_RAW_IMAGE_BYTES = 15 * 1024 * 1024;
+
+export type ImagePresetType =
   | 'noticia'
   | 'banner'
   | 'galeria'
@@ -110,11 +111,9 @@ export interface OptimizedImageResult {
   blob?: Blob;
   docId?: number;
   uuid?: string;
+  thumbnailUrl?: string;
 }
 
-/**
- * Formata bytes em leitura humana elegante (ex: 4.8 MB, 64.2 KB)
- */
 export function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 B';
   const k = 1024;
@@ -123,9 +122,6 @@ export function formatBytes(bytes: number): string {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
 }
 
-/**
- * Redimensiona e comprime uma imagem no browser gerando um Blob WebP leve
- */
 export async function comprimirParaWebP(
   file: File,
   maxWidth = 1200,
@@ -133,9 +129,12 @@ export async function comprimirParaWebP(
   qualidade = 0.82
 ): Promise<{ blob: Blob; largura: number; altura: number }> {
   return new Promise((resolve, reject) => {
-    // Validar tipo
-    if (!file.type.startsWith('image/')) {
-      reject(new Error('Ficheiro inválido. Selecione um ficheiro de imagem.'));
+    if (!ALLOWED_IMAGE_MIMES.has(file.type)) {
+      reject(new Error('Formato não permitido. Selecione JPG, PNG, WebP ou GIF.'));
+      return;
+    }
+    if (file.size <= 0 || file.size > MAX_RAW_IMAGE_BYTES) {
+      reject(new Error('A imagem excede o limite máximo permitido de 15 MB.'));
       return;
     }
 
@@ -148,7 +147,6 @@ export async function comprimirParaWebP(
       let largura = img.naturalWidth || img.width;
       let altura = img.naturalHeight || img.height;
 
-      // Calcular proporção mantendo aspect-ratio
       if (largura > maxWidth || altura > maxHeight) {
         const ratio = Math.min(maxWidth / largura, maxHeight / altura);
         largura = Math.max(1, Math.round(largura * ratio));
@@ -165,20 +163,15 @@ export async function comprimirParaWebP(
         return;
       }
 
-      // Suavização bicúbica de alta fidelidade
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
-
-      // Desenhar imagem redimensionada
       ctx.drawImage(img, 0, 0, largura, altura);
 
-      // Exportar como WebP nativo
       canvas.toBlob(
         (blob) => {
           if (blob) {
             resolve({ blob, largura, altura });
           } else {
-            // Fallback caso navegador legado não suporte WebP
             canvas.toBlob(
               (fallbackBlob) => {
                 if (fallbackBlob) {
@@ -206,66 +199,22 @@ export async function comprimirParaWebP(
   });
 }
 
-/**
- * Converte um Blob de imagem otimizada em uma DataURL (Base64) leve e persistente
- */
-export function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(new Error('Erro ao ler dados da imagem comprimida'));
-    reader.readAsDataURL(blob);
-  });
-}
-
-/**
- * Utilitário rápido para comprimir qualquer arquivo de imagem diretamente para DataURL WebP ultra-leve (15KB - 30KB)
- */
-export async function comprimirArquivoParaDataUrl(
-  file: File,
-  maxWidth = 800,
-  maxHeight = 600,
-  qualidade = 0.72
-): Promise<{ dataUrl: string; largura: number; altura: number; tamanhoOtimizado: number; reducaoPercentual: number }> {
-  const { blob, largura, altura } = await comprimirParaWebP(file, maxWidth, maxHeight, qualidade);
-  const dataUrl = await blobToDataUrl(blob);
-  const tamanhoOriginal = file.size;
-  const tamanhoOtimizado = blob.size;
-  const reducaoPercentual = tamanhoOriginal > 0 
-    ? Math.max(0, Math.round(((tamanhoOriginal - tamanhoOtimizado) / tamanhoOriginal) * 100))
-    : 0;
-
-  return {
-    dataUrl,
-    largura,
-    altura,
-    tamanhoOtimizado,
-    reducaoPercentual
-  };
-}
-
-/**
- * Sanitiza URLs de imagens para evitar que referências efêmeras "blob:" quebrem no reload ou no InfinityFree
- */
 export function sanitizarUrlImagem(url: string | undefined | null, fallback = ''): string {
   const normalized = normalizePortalImageUrl(url);
   return normalized || fallback;
 }
 
 /**
- * Realiza upload seguro da imagem otimizada no cliente
- * e retorna URL persistente (DataURL WebP ultra-leve de 15-35KB)
- * NUNCA retorna URL do tipo "blob:" que expira após fechar a aba!
+ * Comprime no navegador e envia obrigatoriamente para o servidor PHP/MySQL.
+ * Nunca recua para Base64 ou DataURL persistida.
  */
 export async function uploadImagemOtimizada(
   file: File,
   presetOrSubpasta: ImagePresetType | string = 'geral',
   customMaxWidth?: number,
   customMaxHeight?: number
-): Promise<OptimizedImageResult & { dataUrl?: string }> {
+): Promise<OptimizedImageResult> {
   const tamanhoOriginal = file.size;
-
-  // Resolver configuração do preset
   const isKnownPreset = presetOrSubpasta in IMAGE_PRESETS;
   const config = isKnownPreset
     ? IMAGE_PRESETS[presetOrSubpasta as ImagePresetType]
@@ -275,120 +224,59 @@ export async function uploadImagemOtimizada(
   const maxHeight = customMaxHeight || config.maxHeight;
   const qualidade = config.qualidade;
 
-  // 1. Otimização instantânea no cliente (reduz de Megabytes para ~20-35KB)
   const { blob, largura, altura } = await comprimirParaWebP(file, maxWidth, maxHeight, qualidade);
   const tamanhoOtimizado = blob.size;
   const reducaoPercentual = tamanhoOriginal > 0
     ? Math.max(0, Math.round(((tamanhoOriginal - tamanhoOtimizado) / tamanhoOriginal) * 100))
     : 0;
 
-  // 2. Em modo PHP/MySQL: envia o binário WebP para o servidor PHP guardar em disco e registar metadados no MySQL
-  if (isPhpModuleEnabled('documentos')) {
-    const ext = blob.type === 'image/jpeg' ? 'jpg' : 'webp';
-    const baseName = file.name.replace(/\.[^.]+$/, '') || 'imagem';
-    const optimizedFile = new File([blob], `${baseName}.${ext}`, { type: blob.type || 'image/webp' });
-    const uploadRes = await phpUploadDocument(optimizedFile, {
-      visibilidade: 'publico',
-      categoria_doc: config.subpasta
-    });
-    const uuid = uploadRes.data?.uuid_publico;
-    const downloadUrl =
-      uploadRes.data?.download_url ||
-      (uuid ? `${getDocumentoDownloadUrl(uuid)}&inline=1` : '');
+  const outMime = blob.type === 'image/jpeg' ? 'image/jpeg' : blob.type === 'image/png' ? 'image/png' : 'image/webp';
+  const ext = outMime === 'image/jpeg' ? 'jpg' : outMime === 'image/png' ? 'png' : 'webp';
+  const baseName = file.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_') || 'imagem';
+  const optimizedFile = new File([blob], `${baseName}.${ext}`, { type: outMime });
 
-    if (!downloadUrl) {
-      throw new Error('O servidor PHP não devolveu a referência do ficheiro carregado.');
-    }
+  const uploadRes = await phpUploadDocument(optimizedFile, {
+    visibilidade: 'publico',
+    categoria_doc: config.subpasta
+  });
+  const uuid = uploadRes.data?.uuid_publico;
+  const downloadUrl =
+    uploadRes.data?.download_url ||
+    (uuid ? `${getDocumentoDownloadUrl(uuid)}&inline=1` : '');
 
-    return {
-      url: downloadUrl,
-      caminho: downloadUrl,
-      largura,
-      altura,
-      tamanhoOriginal,
-      tamanhoOtimizado,
-      reducaoPercentual,
-      formato: ext,
-      blob,
-      docId: uploadRes.data?.id,
-      uuid
-    };
+  if (!downloadUrl) {
+    throw new Error('O servidor PHP não devolveu a referência do ficheiro carregado.');
   }
 
-  // 3. Em modo Firebase / transição local: converte para DataURL WebP compacta
-  const dataUrl = await blobToDataUrl(blob);
-
   return {
-    url: dataUrl,
-    caminho: dataUrl,
+    url: downloadUrl,
+    caminho: downloadUrl,
     largura,
     altura,
     tamanhoOriginal,
     tamanhoOtimizado,
     reducaoPercentual,
-    formato: 'webp',
+    formato: ext,
     blob,
-    dataUrl
+    docId: uploadRes.data?.id,
+    uuid,
+    thumbnailUrl: (uploadRes.data as any)?.thumbnail_url || undefined
   };
 }
 
 /**
- * Otimiza uma DataURL de imagem já existente (ex: colada ou pré-carregada) para WebP compacto.
- * Garante que todas as imagens enviadas em formulários fiquem leves para Firestore/localStorage.
+ * Sanitiza URLs ou otimiza DataURLs transitórias em memória (sem gravar em Base64 persistente).
  */
 export async function otimizarDataUrlImagem(
   dataUrl: string,
-  maxWidth = 800,
-  maxHeight = 560,
-  qualidade = 0.68
+  _maxWidth = 800,
+  _maxHeight = 560,
+  _qualidade = 0.68
 ): Promise<string> {
   if (!dataUrl || typeof dataUrl !== 'string') return '';
   const trimmed = dataUrl.trim();
-  if (!trimmed.startsWith('data:image/')) return trimmed;
-  // Se já estiver suficientemente leve (< 120KB em texto Base64), preserva diretamente
-  if (trimmed.length <= 120000) return trimmed;
-
-  return new Promise<string>((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      try {
-        let largura = img.naturalWidth || img.width || maxWidth;
-        let altura = img.naturalHeight || img.height || maxHeight;
-        if (largura > maxWidth || altura > maxHeight) {
-          const ratio = Math.min(maxWidth / largura, maxHeight / altura);
-          largura = Math.max(1, Math.round(largura * ratio));
-          altura = Math.max(1, Math.round(altura * ratio));
-        }
-
-        const canvas = document.createElement('canvas');
-        canvas.width = largura;
-        canvas.height = altura;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(trimmed);
-          return;
-        }
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(img, 0, 0, largura, altura);
-
-        let webp = canvas.toDataURL('image/webp', qualidade);
-        if (webp.length > 180000) {
-          webp = canvas.toDataURL('image/webp', 0.52);
-        }
-        resolve(webp && webp.length < trimmed.length ? webp : trimmed);
-      } catch {
-        resolve(trimmed);
-      }
-    };
-    img.onerror = () => resolve(trimmed);
-    img.src = trimmed;
-  });
-}
-
-/**
- * Sanitiza o LocalStorage com segurança total sem remover entidades ou imagens ativas
- */
-export function limparBase64LegadoLocalStorage(): void {
-  // Seguro: Não remove chaves de dados do sistema municipal
+  if (trimmed.startsWith('data:image/')) {
+    return '';
+  }
+  return sanitizarUrlImagem(trimmed, '');
 }

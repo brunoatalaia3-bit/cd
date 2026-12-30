@@ -1,8 +1,8 @@
 # API PHP v1 — Cacuaco Digital (Arquitetura MySQL v2)
 
-Camada oficial de acesso a dados em PHP + PDO (MySQL/MariaDB, `InnoDB`, `utf8mb4_unicode_ci`, `ERRMODE_EXCEPTION`, `EMULATE_PREPARES = false`).
+Camada oficial e exclusiva de acesso a dados em PHP + PDO (MySQL/MariaDB, `InnoDB`, `utf8mb4_unicode_ci`, `ERRMODE_EXCEPTION`, `EMULATE_PREPARES = false`).
 
-> **Nota de transição:** Nesta etapa (Parte III — Primeira Metade), a API `/api/v1/` encontra-se preparada de forma isolada. O frontend React continua temporariamente ligado ao Firebase até autorização expressa para a Segunda Metade da Parte III.
+> **Arquitetura Oficial:** O frontend React + TypeScript comunica exclusivamente com esta API REST (`/api/v1/`) e base de dados MySQL/MariaDB (`sql/v2/`). O Firebase foi definitivamente encerrado.
 
 ## 1. Configuração e Segurança
 

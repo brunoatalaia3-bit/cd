@@ -41,6 +41,9 @@ tail -n 5 backup_cacuaco_*.sql
 8. `08_dados_iniciais_indispensaveis.sql` (6 perfis, 13 módulos, 12 direções e matriz `perfil_permissoes`)
 9. `09_sementes_catalogos_cacuaco.sql` (distritos, bairros, categorias de instituição, conselhos e configurações iniciais — idempotente)
 10. `10_tabela_teste_isolada.sql` (tabela isolada `teste_comunicacao_fase2` para validação real sem afetar dados de produção)
+11. `11_seguranca_login_e_leituras.sql` (rate limiting de login e leituras individuais por utilizador)
+12. `12_corrigir_permissoes_gestor_direcao.sql` (correção idempotente do módulo `direcoes` para `gestor_direcao` — já aplicada manualmente na AngoWeb como `gestor_direcao | direcoes | visualizar | 1`)
+13. `13_integridade_coordenador_instituicao.sql` (diagnóstico de órfãos legados e triggers `BEFORE INSERT`/`BEFORE UPDATE` impedindo `coordenador_instituicao` sem instituição real)
 
 ## 3. Verificação Prévia Antes de Executar Sementes em Base Existente
 
@@ -63,3 +66,17 @@ php api/v1/setup_admin_cli.php
 ```
 O script recusa execução via HTTP e grava a palavra-passe apenas como hash seguro (`password_hash`).
 
+> **Nota sobre reexecução:** Os scripts `02..06`, `08` e `09` são idempotentes (`CREATE TABLE IF NOT EXISTS` / `ON DUPLICATE KEY UPDATE`). O script `07_indices_restricoes_fks.sql` utiliza `CREATE INDEX` e `ALTER TABLE ... ADD CONSTRAINT` e deve ser executado **uma única vez** numa instalação limpa.
+
+## 5. Configuração da Ligação PHP (`config.local.php`)
+
+Copie `api/v1/config.local.php.example` para `api/v1/config.local.php` (nunca versionado) e preencha apenas no servidor de destino (XAMPP ou AngoWeb): `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS`, `CORS_ALLOWED_ORIGINS` e diretórios de upload.
+
+## 6. Sequência de Migração a Partir do Firestore (CLI)
+
+Consulte `api/v1/migracao/README_MIGRACAO_FIRESTORE.md` para o inventário completo e o script de exportação read-only. Ordem obrigatória:
+
+1. **Dry-run dos dados:** `php api/v1/migracao/importar_firestore_cli.php --file=storage/migracao/firestore_export.json --report=storage/migracao/relatorio_dry_run.json`
+2. **Importação idempotente:** repetir com `--apply` (ou `--apply --update` para atualizar registos não conflituantes).
+3. **Migração e validação de ficheiros/imagens:** `php api/v1/migracao/migrar_ficheiros_cli.php --file=storage/migracao/firestore_export.json --source-dir=storage/migracao/ficheiros --apply --report=storage/migracao/relatorio_ficheiros.json`
+4. **Reconciliação final:** `php api/v1/migracao/reconciliar_cli.php --file=storage/migracao/firestore_export.json --report=storage/migracao/relatorio_reconciliacao.json`

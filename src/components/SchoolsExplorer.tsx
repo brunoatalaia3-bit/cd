@@ -23,10 +23,9 @@ import {
   FileDown,
   AlertCircle
 } from 'lucide-react';
-import { Escola, getStoredSchools, saveSchoolsList, addProtocolo, CitizenProtocol, sincronizarInstituicoesComFirestore, normalizeEscola } from '../data/municipalStore';
+import { Escola, getStoredSchools, saveSchoolsList, addProtocolo, CitizenProtocol, sincronizarInstituicoesComMySQL, normalizeEscola } from '../data/municipalStore';
 import { descarregarPdfSeguro, descarregarSomenteFichaOficial, converterProtocoloParaPdfOptions } from '../utils/pdfDocumentGenerator';
 import { CursoSelectorField, isNivelComCursos } from './CursoSelectorField';
-import { fsSubscreverInstituicoes } from '../services/firestoreService';
 import { FotoUploadField } from './common/FotoUploadField';
 import { scrollToInvalidFormField } from '../utils/formValidation';
 import { otimizarDataUrlImagem } from '../utils/imageOptimizer';
@@ -37,308 +36,8 @@ import { PaginationControls } from './common/PaginationControls';
 import { resolvePortalAssetUrl } from '../utils/portalPaths';
 export type { Escola };
 
-// Lista inicial de escolas do município de Cacuaco
-const ESCOLAS_INICIAIS: Escola[] = [
-  {
-    id: 'escola-itttic',
-    nome: 'Instituto Técnico de Telecomunicação e Tecnologia de Informação de Cacuaco (ITTTIC)',
-    tipo_gestao: 'publica',
-    nivel_ensino: 'medio',
-    turnos: ['Manhã', 'Tarde', 'Pós-Laboral'],
-    localizacao: {
-      distrito: 'Sede',
-      bairro: 'Vila Sede',
-      rua: 'Avenida das Telecomunicações e Tecnologia, Cacuaco'
-    },
-    coordenadores: [
-      { 
-        cargo: 'Director Geral', 
-        nome: 'Custódio Martins', 
-        estado: 'Em Exercício de Funções',
-        foto: '/IMG-20260703-WA0032.jpg'
-      }
-    ],
-    cursos: [
-      'Técnico de Telecomunicações',
-      'Técnico de Informática e Sistemas',
-      'Técnico de Eletrónica e Telecomunicações'
-    ],
-    infraestruturas: [
-      'Salas de Aula com Boa Iluminação',
-      'Laboratório de Informática e Redes',
-      'Rampa de Acessibilidade na Infraestrutura',
-      'Oficina Técnica de Eletrónica',
-      'Biblioteca Escolar e Sala de Estudo'
-    ],
-    estatisticas: {
-      alunos_qtd: 850,
-      funcionarios_qtd: 38,
-      salas_qtd: 16
-    },
-    contactos: {
-      telefone: '+244 923 889 001',
-      email: 'custodio.martins@itttic.edu.ao',
-      horario_atendimento: '07:30 - 20:30 (Segunda a Sexta-feira)'
-    },
-    imagens: [
-      '/IMG-20260703-WA0032.jpg',
-      '/escola_visita_1783077261303.jpg',
-      '/escola_moderna_1783077275597.jpg'
-    ]
-  },
-  {
-    id: 'escola-dombosco',
-    nome: 'Escola Comparticipada Dom Bosco — Cacuaco',
-    tipo_gestao: 'comparticipada',
-    nivel_ensino: 'secundario',
-    turnos: ['Manhã', 'Tarde'],
-    localizacao: {
-      distrito: 'Sede',
-      bairro: 'Bairro Kicolo',
-      rua: 'Rua das Missões Dom Bosco, Cacuaco'
-    },
-    coordenadores: [
-      { cargo: 'Coordenador', estado: 'Em Exercício de Funções' }
-    ],
-    cursos: [
-      'Ensino Geral Primário (1ª à 6ª Classe)',
-      'Ensino Geral Secundário — I Ciclo (7ª à 9ª Classe)',
-      'Formação Humana e Apoio Pré-Vocacional'
-    ],
-    infraestruturas: [
-      '18 Salas de Aula Mistas Climatizadas',
-      'Oficina Polivalente de Artes e Ofícios',
-      'Quadra Polidesportiva Comunitária',
-      'Refeitório e Centro de Apoio Social'
-    ],
-    estatisticas: {
-      alunos_qtd: 1420,
-      funcionarios_qtd: 42,
-      salas_qtd: 18
-    },
-    contactos: {
-      telefone: '+244 923 881 204',
-      email: 'dombosco.cacuaco@comparticipadas.edu.ao',
-      horario_atendimento: '07:30 - 17:30 (Segunda a Sexta-feira)'
-    }
-  },
-  {
-    id: 'escola-santoantonio',
-    nome: 'Escola Comparticipada Santo António dos Mulenvos',
-    tipo_gestao: 'comparticipada',
-    nivel_ensino: 'primario',
-    turnos: ['Manhã', 'Tarde'],
-    localizacao: {
-      distrito: 'Mulenvos',
-      bairro: 'Mulenvos Centro',
-      rua: 'Estrada Principal dos Mulenvos'
-    },
-    coordenadores: [
-      { cargo: 'Coordenador', estado: 'Em Exercício de Funções' }
-    ],
-    cursos: [
-      'Ensino Primário Geral (1ª à 6ª Classe)',
-      'Programa Múltiplo de Alfabetização de Adultos'
-    ],
-    infraestruturas: [
-      '12 Salas de Aula Operacionais',
-      'Biblioteca Escolar Infanto-Juvenil',
-      'Parque Infantil e Campo de Jogos'
-    ],
-    estatisticas: {
-      alunos_qtd: 890,
-      funcionarios_qtd: 26,
-      salas_qtd: 12
-    },
-    contactos: {
-      telefone: '+244 912 770 341',
-      email: 'santoantonio.funda@comparticipadas.edu.ao',
-      horario_atendimento: '07:30 - 16:30 (Segunda a Sexta-feira)'
-    }
-  },
-  {
-    id: 'escola-sacrinor',
-    nome: 'Colégio Sacrinor',
-    tipo_gestao: 'privada',
-    nivel_ensino: 'medio',
-    turnos: ['Manhã', 'Tarde'],
-    localizacao: {
-      distrito: 'Sede',
-      bairro: 'Estrada de Cacuaco',
-      rua: 'Estrada de Cacuaco, Próximo ao Desvio'
-    },
-    coordenadores: [
-      { cargo: 'Coordenador', estado: 'Em Exercício de Funções' }
-    ],
-    cursos: [
-      'Ensino Geral Primário (1ª à 6ª Classe)',
-      'Ensino Geral Secundário (I Ciclo)',
-      'Ensino Médio — Ciências Físicas e Biológicas',
-      'Ensino Médio — Ciências Económico-Jurídicas'
-    ],
-    infraestruturas: [
-      'Salas de Aula Climatizadas',
-      'Biblioteca de Apoio Escolar',
-      'Laboratório de Ciências Básicas',
-      'Pátio Desportivo de Recreio'
-    ],
-    estatisticas: {
-      alunos_qtd: 650,
-      funcionarios_qtd: 24,
-      salas_qtd: 12
-    },
-    contactos: {
-      telefone: '+244 923 512 809',
-      email: 'secretaria.sacrinor@gmail.com',
-      horario_atendimento: 'Seg. a Sex. das 07:30 às 17:30 | Sáb. das 07:30 às 12:30'
-    }
-  },
-  {
-    id: 'escola-impc',
-    nome: 'Instituto Médio Politécnico de Cacuaco (IMPC)',
-    tipo_gestao: 'publica',
-    nivel_ensino: 'medio',
-    turnos: ['Manhã', 'Tarde', 'Pós-Laboral'],
-    localizacao: {
-      distrito: 'Sede',
-      bairro: 'Vila Sede',
-      rua: 'Rua Principal do IMPC'
-    },
-    coordenadores: [
-      { cargo: 'Coordenador', estado: 'Em Exercício de Funções' }
-    ],
-    cursos: [
-      'Curso Técnico de Informática de Gestão',
-      'Curso Técnico de Construção Civil',
-      'Curso Técnico de Instalações Elétricas',
-      'Curso Técnico de Contabilidade e Gestão'
-    ],
-    infraestruturas: [
-      '24 Salas de Aula Amplas',
-      '3 Laboratórios de Informática Equipados',
-      'Oficina de Práticas de Eletricidade',
-      'Oficina de Construção e Topografia',
-      'Biblioteca Científica Dr. António Agostinho Neto',
-      'Anfiteatro Multiusos para 200 Pessoas'
-    ],
-    estatisticas: {
-      alunos_qtd: 1980,
-      funcionarios_qtd: 64,
-      salas_qtd: 24
-    },
-    contactos: {
-      telefone: '+244 923 456 901',
-      email: 'impcacuaco@edu.cacuaco.gov.ao',
-      horario_atendimento: '07:30 - 21:00 (Período Diurno e Pós-Laboral)'
-    }
-  },
-  {
-    id: 'escola-henriques',
-    nome: 'Colégio Henriques — Unidade Cacuaco',
-    tipo_gestao: 'privada',
-    nivel_ensino: 'medio',
-    turnos: ['Manhã', 'Tarde'],
-    localizacao: {
-      distrito: 'Sede',
-      bairro: 'CEDENC',
-      rua: 'Instalações do Centro de Desenvolvimento e Negócios de Cacuaco (CEDENC)'
-    },
-    coordenadores: [
-      { cargo: 'Coordenador', estado: 'Em Exercício de Funções' }
-    ],
-    cursos: [
-      'Ensino Geral Primário (1ª à 6ª Classe)',
-      'Ensino Geral Secundário (I Ciclo)',
-      'Ensino Médio — Ciências Económico-Jurídicas',
-      'Ensino Médio — Ciências Físicas e Biológicas'
-    ],
-    infraestruturas: [
-      'Salas de Aula Climatizadas',
-      'Sala de Vídeo e Multimédia',
-      'Área de Convenções Integrada no CEDENC'
-    ],
-    estatisticas: {
-      alunos_qtd: 420,
-      funcionarios_qtd: 18,
-      salas_qtd: 8
-    },
-    contactos: {
-      telefone: '+244 912 300 112',
-      email: 'unidade.cacuaco@colegiohenriques.ao',
-      horario_atendimento: 'Seg. a Sex. das 07:00 às 18:30 | Sáb. das 07:00 às 12:00'
-    }
-  },
-  {
-    id: 'escola-cakoyi',
-    nome: 'Colégio Cakoyi',
-    tipo_gestao: 'privada',
-    nivel_ensino: 'secundario',
-    turnos: ['Manhã', 'Tarde'],
-    localizacao: {
-      distrito: 'Mulenvos de Baixo',
-      bairro: 'Bairro Paraíso',
-      rua: 'Zona Residencial do Bairro Paraíso, Mulenvos'
-    },
-    coordenadores: [
-      { cargo: 'Coordenador', estado: 'Em Exercício de Funções' }
-    ],
-    cursos: [
-      'Ensino Geral Primário (1ª à 6ª Classe)',
-      'Ensino Geral Secundário — I Ciclo (7ª à 9ª Classe)'
-    ],
-    infraestruturas: [
-      'Salas de Aula Ativas para Ensino Regular',
-      'Gabinete de Apoio e Orientação Pedagógica',
-      'Pátio de Recreação ao Ar Livre'
-    ],
-    estatisticas: {
-      alunos_qtd: 380,
-      funcionarios_qtd: 14,
-      salas_qtd: 6
-    },
-    contactos: {
-      telefone: '+244 931 445 092',
-      email: 'colegiocakoyi@gmail.com',
-      horario_atendimento: 'Segunda a Sexta-feira, das 08:00 às 17:30'
-    }
-  },
-  {
-    id: 'escola-euclasio',
-    nome: 'Instituto Técnico Privado de Saúde Euclásio',
-    tipo_gestao: 'privada',
-    nivel_ensino: 'medio',
-    turnos: ['Manhã', 'Tarde', 'Pós-Laboral'],
-    localizacao: {
-      distrito: 'Kicolo',
-      bairro: 'Kicolo Centro',
-      rua: 'Estrada de Cacuaco, Km 14'
-    },
-    coordenadores: [
-      { cargo: 'Coordenador', estado: 'Em Exercício de Funções' }
-    ],
-    cursos: [
-      'Técnico de Enfermagem Geral',
-      'Técnico de Análises Clínicas',
-      'Técnico de Farmácia'
-    ],
-    infraestruturas: [
-      'Salas de Aula Climatizadas',
-      'Laboratório de Especialidades de Enfermagem',
-      'Laboratório de Biologia e Farmácia',
-      'Biblioteca Científica e Técnica'
-    ],
-    estatisticas: {
-      alunos_qtd: 740,
-      funcionarios_qtd: 29,
-      salas_qtd: 10
-    },
-    contactos: {
-      telefone: '+244 945 220 334',
-      email: 'euclasio.saude@cacuaco.edu.ao',
-      horario_atendimento: 'Segunda a Sexta-feira, das 07:30 às 17:30'
-    }
-  }
-];
+// Lista inicial de escolas (sem registos fictícios — apenas dados reais publicados)
+const ESCOLAS_INICIAIS: Escola[] = [];
 
 export const SchoolsExplorer: React.FC = () => {
   const navigate = useNavigate();
@@ -401,9 +100,9 @@ export const SchoolsExplorer: React.FC = () => {
   const [novaRua, setNovaRua] = useState('');
   const [novosCursos, setNovosCursos] = useState('');
   const [novasInfraestruturas, setNovasInfraestruturas] = useState('');
-  const [novosAlunosQtd, setNovosAlunosQtd] = useState(500);
-  const [novosFuncionariosQtd, setNovosFuncionariosQtd] = useState(15);
-  const [novasSalasQtd, setNovasSalasQtd] = useState(10);
+  const [novosAlunosQtd, setNovosAlunosQtd] = useState(0);
+  const [novosFuncionariosQtd, setNovosFuncionariosQtd] = useState(0);
+  const [novasSalasQtd, setNovasSalasQtd] = useState(0);
   const [novoTelefone, setNovoTelefone] = useState('');
   const [novoEmail, setNovoEmail] = useState('');
   const [novoHorario, setNovoHorario] = useState('07:30 - 17:30 (Segunda a Sexta)');
@@ -463,21 +162,7 @@ export const SchoolsExplorer: React.FC = () => {
         dataUrl
       });
 
-      try {
-        const { salvarAnexoNoStorage } = await import('../utils/attachmentStorage');
-        await salvarAnexoNoStorage({
-          id: anexoId,
-          nome: file.name,
-          tamanho: tamanhoFormatado,
-          tamanhoBytes: file.size,
-          tipoMime: 'application/pdf',
-          dataUrl,
-          dataUpload: new Date().toLocaleDateString('pt-PT'),
-          origem: 'escolas_explorer'
-        });
-      } catch (errStorage) {
-        console.warn('Aviso ao armazenar anexo PDF de escola:', errStorage);
-      }
+      // Anexo mantido apenas em memória/upload direto para o servidor PHP
     }
 
     if (novosAnexos.length > 0) {
@@ -591,7 +276,7 @@ export const SchoolsExplorer: React.FC = () => {
         tipo: 'requerimento',
         descricao: `Requerimento para licenciamento de ${novoTipoEscola === 'publica' ? 'Escola Pública' : novoTipoEscola === 'comparticipada' ? 'Escola Comparticipada' : 'Colégio Privado'} (${novoNomeEscola.trim()}) no Distrito Urbano do ${novoDistrito}, Bairro ${novoBairro.trim()}. Nível: ${novoNivelEscola === 'primario' ? 'Ensino Primário' : novoNivelEscola === 'secundario' ? 'Ensino Secundário I Ciclo' : novoNivelEscola === 'superior' ? 'Ensino Superior' : 'Ensino Médio / Técnico'}. Alunos previstos: ${novosAlunosQtd}, Salas: ${novasSalasQtd}.${pdfAnexos.length > 0 ? ' [Documento(s) PDF Anexado(s): ' + pdfAnexos.map(a => a.nome).join(', ') + ']' : ''}`,
         cidadaoNome: promotorNome.trim(),
-        cidadaoTelefone: promotorTelefone.trim() || novoTelefone.trim() || '+244 900 000 000',
+        cidadaoTelefone: promotorTelefone.trim() || novoTelefone.trim() || '',
         cidadaoEmail: promotorEmail.trim() || novoEmail.trim() || undefined,
         bi: promotorDoc.trim() || undefined,
         distrito: novoDistrito,
@@ -1325,24 +1010,26 @@ export const SchoolsExplorer: React.FC = () => {
                     </p>
 
                     {(() => {
-                      const defaultImgs = getDefaultDirecaoPhotos('escola', 'educacao');
-                      let fotosInfra = (escolaSelecionada.imagens && escolaSelecionada.imagens.length > 0) ? [...escolaSelecionada.imagens] : [];
-                      if (fotosInfra.length === 0) {
-                        fotosInfra = [escolaSelecionada.foto_url || defaultImgs[0], defaultImgs[1]];
-                      } else if (fotosInfra.length === 1) {
-                        fotosInfra.push(defaultImgs[1]);
+                      const rawFotos = [
+                        ...(Array.isArray(escolaSelecionada.imagens) ? escolaSelecionada.imagens : []),
+                        ...(escolaSelecionada.foto_url ? [escolaSelecionada.foto_url] : [])
+                      ].filter((u, idx, arr) => Boolean(u && u.trim()) && arr.indexOf(u) === idx);
+                      if (rawFotos.length === 0) {
+                        return (
+                          <div className="border border-dashed border-[#DEE2E6] rounded-xl bg-slate-50 h-36 flex items-center justify-center text-xs text-slate-500">
+                            Nenhuma fotografia oficial registada para esta escola.
+                          </div>
+                        );
                       }
                       return (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          {fotosInfra.map((imgSrc, imgIdx) => (
-                            <div key={imgIdx} className="border border-[#DEE2E6] rounded-xl overflow-hidden bg-slate-900 group shadow-xs">
-                              <img 
-                                src={resolvePortalAssetUrl(imgSrc)} 
-                                alt={`Infraestrutura da escola ${escolaSelecionada.nome} - Registo ${imgIdx + 1}`} 
+                          {rawFotos.map((imgSrc, imgIdx) => (
+                            <div key={imgIdx} className="border border-[#DEE2E6] rounded-xl overflow-hidden bg-slate-100 group shadow-xs">
+                              <SafeImage
+                                src={imgSrc}
+                                alt={`Infraestrutura da escola ${escolaSelecionada.nome} - Registo ${imgIdx + 1}`}
+                                fallbackType="building"
                                 className="w-full h-48 object-cover group-hover:scale-105 transition-transform duration-300"
-                                onError={(e) => {
-                                  (e.target as HTMLImageElement).src = resolvePortalAssetUrl(defaultImgs[imgIdx % 2]);
-                                }}
                               />
                               <div className="p-2.5 bg-white border-t border-slate-100 flex items-center justify-between">
                                 <span className="text-[10px] font-bold text-[#1054A3] uppercase block truncate">

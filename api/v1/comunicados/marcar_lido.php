@@ -39,12 +39,35 @@ try {
     }
 
     $agora = utcNow();
-    if ($estado === 'lido') {
-        $up = $db->prepare("UPDATE comunicado_destinatarios SET estado_leitura = 'lido', lido_em = COALESCE(lido_em, :dt) WHERE id = :id");
+    $isIndividual = ($row['tipo_destino'] === 'utilizador' && (int)($row['utilizador_id'] ?? 0) === (int)$user['id']);
+
+    if (!$isIndividual && tableExistsSafe($db, 'comunicado_leituras')) {
+        if ($estado === 'lido') {
+            $up = $db->prepare(
+                "INSERT INTO comunicado_leituras (comunicado_id, utilizador_id, estado_leitura, lido_em)
+                 VALUES (:cid, :uid, 'lido', :dt)
+                 ON DUPLICATE KEY UPDATE estado_leitura = IF(estado_leitura = 'arquivado', 'arquivado', 'lido'), lido_em = COALESCE(lido_em, VALUES(lido_em))"
+            );
+        } else {
+            $up = $db->prepare(
+                "INSERT INTO comunicado_leituras (comunicado_id, utilizador_id, estado_leitura, arquivado_em)
+                 VALUES (:cid, :uid, 'arquivado', :dt)
+                 ON DUPLICATE KEY UPDATE estado_leitura = 'arquivado', arquivado_em = VALUES(arquivado_em)"
+            );
+        }
+        $up->execute([
+            ':cid' => (int)$row['comunicado_id'],
+            ':uid' => (int)$user['id'],
+            ':dt'  => $agora,
+        ]);
     } else {
-        $up = $db->prepare("UPDATE comunicado_destinatarios SET estado_leitura = 'arquivado', arquivado_em = :dt WHERE id = :id");
+        if ($estado === 'lido') {
+            $up = $db->prepare("UPDATE comunicado_destinatarios SET estado_leitura = 'lido', lido_em = COALESCE(lido_em, :dt) WHERE id = :id");
+        } else {
+            $up = $db->prepare("UPDATE comunicado_destinatarios SET estado_leitura = 'arquivado', arquivado_em = :dt WHERE id = :id");
+        }
+        $up->execute([':dt' => $agora, ':id' => $destinatarioId]);
     }
-    $up->execute([':dt' => $agora, ':id' => $destinatarioId]);
 
     sendJsonResponse(true, 'Estado de leitura atualizado.');
 } catch (Throwable $e) {

@@ -21,41 +21,45 @@ import { TransportesPublicSection } from '../components/TransportesPublicSection
 import { FiscalizacaoPublicSection } from '../components/FiscalizacaoPublicSection';
 import { AgriculturaPublicSection } from '../components/AgriculturaPublicSection';
 import { AcaoSocialPublicSection } from '../components/AcaoSocialPublicSection';
-import { govMembersList } from '../data/municipalData';
-import { 
-  createNewProtocol, 
-  getStoredProtocols, 
+import {
   getAdministrationData,
-  AdministrationData,
-  CitizenProtocol 
+  sincronizarConfiguracoesPortalPhp,
+  AdministrationData
 } from '../data/municipalStore';
-import { fsSubscreverConfiguracao } from '../services/firestoreService';
 import { resolvePortalAssetUrl } from '../utils/portalPaths';
+import { carregarLinksServicosDigitaisPhp } from '../data/direcoesData';
+import type { LinkServicoDigitalItem } from '../services/phpContracts';
 
 export const Administration: React.FC = () => {
   const [searchParams] = useSearchParams();
   const rawTab = searchParams.get('tab') || 'direcao';
 
-  // Dynamic administration leadership data
+  // Dynamic administration leadership data (PHP/MySQL via cache em memória)
   const [adminData, setAdminData] = useState<AdministrationData>(() => getAdministrationData());
+  const [linksServicosPhp, setLinksServicosPhp] = useState<LinkServicoDigitalItem[]>([]);
+  const [brokenPhotos, setBrokenPhotos] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const handleDataChanged = () => {
       setAdminData(getAdministrationData());
+      setBrokenPhotos({});
     };
     window.addEventListener('municipal_data_changed', handleDataChanged);
+    window.addEventListener('municipal_administration_changed', handleDataChanged);
 
-    // Subscrição em tempo real ao Firestore para o Órgão de Direção
-    const unsub = fsSubscreverConfiguracao('administracao', (dados) => {
-      if (dados && dados.administradorPrincipal && dados.adjuntos) {
-        localStorage.setItem('cacuaco_admin_org_data_v2', JSON.stringify(dados));
-        setAdminData(dados);
-      }
-    });
+    sincronizarConfiguracoesPortalPhp()
+      .then(() => setAdminData(getAdministrationData()))
+      .catch(() => {});
+
+    carregarLinksServicosDigitaisPhp('secretaria_geral')
+      .then((list) => setLinksServicosPhp(list.filter((l) => l.ativo)))
+      .catch(() => {
+        // Mantém cartões institucionais padrão se a tabela ainda não estiver populada ou API offline
+      });
 
     return () => {
       window.removeEventListener('municipal_data_changed', handleDataChanged);
-      unsub();
+      window.removeEventListener('municipal_administration_changed', handleDataChanged);
     };
   }, []);
 
@@ -164,7 +168,7 @@ export const Administration: React.FC = () => {
       name: admPrincipal.name || 'Fernando Francisco João',
       role: admPrincipal.role || 'Administrador Municipal de Cacuaco',
       badge: 'Chefe do Executivo Municipal',
-      photo: admPrincipal.photo || '/fernando_francisco_joao.jpg',
+      photo: admPrincipal.photo || '',
       bio: admPrincipal.bio || 'Responsável máximo pela governação local, focado no planeamento estratégico, modernização administrativa, proximidade ao cidadão e desenvolvimento sustentável das infraestruturas de Cacuaco.',
       competencias: [
         'Representar o Estado e o Executivo Municipal no território de Cacuaco;',
@@ -181,7 +185,7 @@ export const Administration: React.FC = () => {
       name: adjSoc?.name || 'Alcrésia dos Santos Silva Fernando Cavala',
       role: adjSoc?.role || 'Administradora Adjunta para Área Política, Social e da Comunidade',
       badge: 'Pelouro Político, Social & Comunitário',
-      photo: adjSoc?.photo || '/alcresia_cavala.jpg',
+      photo: adjSoc?.photo || '',
       bio: adjSoc?.bio || 'Coordena e supervisiona as políticas públicas municipais de saúde, educação, assistência social, juventude e desporto, cultura e o diálogo permanente com as comissões de moradores e organizações comunitárias de Cacuaco.',
       competencias: [
         'Supervisionar as políticas públicas municipais de Educação e Saúde primária;',
@@ -197,7 +201,7 @@ export const Administration: React.FC = () => {
       name: adjEcon?.name || 'Almeida José Inácio',
       role: adjEcon?.role || 'Administrador Adjunto para Área Económica e Financeira',
       badge: 'Pelouro Económico & Financeiro',
-      photo: adjEcon?.photo || '/almeida_inacio.jpg',
+      photo: adjEcon?.photo || '',
       bio: adjEcon?.bio || 'Supervisiona a gestão orçamental e financeira do Município, arrecadação de receitas municipais, fomento ao comércio, indústria, agricultura e pescas de Cacuaco.',
       competencias: [
         'Supervisionar a execução orçamental, financeira e patrimonial do Município;',
@@ -213,7 +217,7 @@ export const Administration: React.FC = () => {
       name: adjTec?.name || 'Evandro Massaki Matias Paim',
       role: adjTec?.role || 'Administrador Adjunto para Área Técnica, Infra-estruturas e Serviços Comunitários',
       badge: 'Pelouro Técnico & Infra-estruturas',
-      photo: adjTec?.photo || '/evandro_paim.jpg',
+      photo: adjTec?.photo || '',
       bio: adjTec?.bio || 'Supervisiona o planeamento e execução de obras públicas municipais, ordenamento urbano, saneamento básico, vias de comunicação, iluminação pública e serviços comunitários essenciais de Cacuaco.',
       competencias: [
         'Supervisionar os projetos de obras públicas, reabilitação de vias e iluminação;',
@@ -430,19 +434,22 @@ export const Administration: React.FC = () => {
           {/* Fotografia Oficial do Administrador Municipal */}
           <div className="md:col-span-4 lg:col-span-3">
             <div className="relative w-full h-72 rounded-xl overflow-hidden shadow-md border-2 border-slate-200 bg-slate-100 group">
-              <img 
-                src={resolvePortalAssetUrl(adminData.administradorPrincipal.photo || '/fernando_francisco_joao.jpg')} 
-                alt={adminData.administradorPrincipal.name}
-                loading="lazy"
-                decoding="async"
-                className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-105"
-                onError={(e) => {
-                  const target = e.currentTarget;
-                  if (!target.src.includes('fernando_francisco_joao')) {
-                    target.src = resolvePortalAssetUrl('/fernando_francisco_joao.jpg');
-                  }
-                }}
-              />
+              {adminData.administradorPrincipal.photo && !brokenPhotos['principal'] ? (
+                <img 
+                  src={resolvePortalAssetUrl(adminData.administradorPrincipal.photo)} 
+                  alt={adminData.administradorPrincipal.name}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-105"
+                  onError={() => {
+                    setBrokenPhotos(prev => ({ ...prev, principal: true }));
+                  }}
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center bg-slate-100 text-slate-400">
+                  <User className="w-16 h-16" />
+                </div>
+              )}
               <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent"></div>
               <div className="absolute bottom-3 left-3 right-3 text-white">
                 <span className="inline-block px-2 py-0.5 bg-[#1054A3] text-[9px] font-extrabold uppercase rounded tracking-wider shadow-xs mb-1">
@@ -573,25 +580,26 @@ export const Administration: React.FC = () => {
                 <div className="flex flex-col sm:flex-row gap-3.5 items-start">
                   {/* Fotografia Oficial do Administrador Adjunto */}
                   <div className="w-full sm:w-28 h-44 sm:h-36 rounded-xl overflow-hidden shrink-0 shadow-xs border border-slate-200 bg-slate-100 relative group">
-                    <img 
-                      src={resolvePortalAssetUrl(adj.photo || (isPoliticaSocial ? '/alcresia_cavala.jpg' : isEconomica ? '/almeida_inacio.jpg' : '/evandro_paim.jpg'))} 
-                      alt={adj.name} 
-                      loading="lazy"
-                      decoding="async"
-                      className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-105"
-                      onError={(e) => {
-                        const target = e.currentTarget;
-                        target.onerror = null;
-                        if (isPoliticaSocial) {
-                          target.src = resolvePortalAssetUrl('/alcresia_cavala.jpg');
-                        } else if (isEconomica) {
-                          target.src = resolvePortalAssetUrl('/almeida_inacio.jpg');
-                        } else {
-                          target.src = resolvePortalAssetUrl('/evandro_paim.jpg');
-                        }
-                      }}
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent"></div>
+                    {adj.photo && !brokenPhotos[adj.id || `adj-${index}`] ? (
+                      <>
+                        <img 
+                          src={resolvePortalAssetUrl(adj.photo)} 
+                          alt={adj.name} 
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-105"
+                          onError={() => {
+                            const k = adj.id || `adj-${index}`;
+                            setBrokenPhotos(prev => ({ ...prev, [k]: true }));
+                          }}
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent pointer-events-none"></div>
+                      </>
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center bg-slate-100 text-slate-400">
+                        <User className="w-12 h-12" />
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-1 min-w-0 flex-1">
@@ -672,6 +680,42 @@ export const Administration: React.FC = () => {
 
             {/* Grelha organizada com os serviços digitais da Secretaria Geral */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {linksServicosPhp.length > 0 ? (
+                linksServicosPhp.map((link) => (
+                  <div key={link.codigo} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-white hover:border-slate-300 transition-colors flex flex-col justify-between gap-3 shadow-2xs">
+                    <div className="min-w-0">
+                      <h4 className="text-sm font-bold text-slate-800 leading-tight">
+                        {link.titulo}
+                      </h4>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                        {link.descricao}
+                      </p>
+                    </div>
+                    <div className="pt-2 border-t border-slate-100 flex items-center justify-end">
+                      {link.tipoCartao === 'aviso_informativo' ? (
+                        <button
+                          type="button"
+                          onClick={() => setJanelaUnicaNotice(true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg border border-slate-200 transition-colors cursor-pointer"
+                        >
+                          <span>{link.titulo}</span>
+                        </button>
+                      ) : (
+                        <a
+                          href={link.urlDestino}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#1054A3] hover:bg-[#0D4485] text-white text-xs font-semibold rounded-lg shadow-2xs transition-colors"
+                        >
+                          <span>{link.titulo}</span>
+                          <ExternalLink className="w-3 h-3 text-blue-200" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))
+              ) : (
+              <>
               {/* Portal do Munícipe */}
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-white hover:border-slate-300 transition-colors flex flex-col justify-between gap-3 shadow-2xs">
                 <div className="min-w-0">
@@ -899,6 +943,8 @@ export const Administration: React.FC = () => {
                   </a>
                 </div>
               </div>
+              </>
+              )}
             </div>
           </div>
         </div>

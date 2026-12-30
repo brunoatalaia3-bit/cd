@@ -6,7 +6,19 @@ export interface SessionData {
 }
 
 const SESSION_KEY = 'cacuaco_admin_session';
-const EXPIRATION_MS = 8 * 60 * 60 * 1000; // 8 hours
+const TOKEN_KEY = 'cacuaco_admin_token';
+const EXPIRATION_MS = 8 * 60 * 60 * 1000; // 8 horas
+
+function purgeLegacyLocalAuthKeys(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem('cacuaco_active_user_session');
+  } catch {
+    // Ignore storage access errors
+  }
+}
 
 export const guardarSessao = (user: any, token: string, activeMainTab: string = 'dashboard') => {
   const sessionData: SessionData = {
@@ -16,8 +28,13 @@ export const guardarSessao = (user: any, token: string, activeMainTab: string = 
     timestamp: Date.now()
   };
   try {
+    purgeLegacyLocalAuthKeys();
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(sessionData));
-    localStorage.setItem(SESSION_KEY, JSON.stringify(sessionData)); // backup persistence
+    if (token) {
+      sessionStorage.setItem(TOKEN_KEY, token);
+    } else {
+      sessionStorage.removeItem(TOKEN_KEY);
+    }
   } catch (e) {
     console.error('Erro ao guardar sessão:', e);
   }
@@ -25,7 +42,8 @@ export const guardarSessao = (user: any, token: string, activeMainTab: string = 
 
 export const carregarSessao = (): SessionData | null => {
   try {
-    const raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+    purgeLegacyLocalAuthKeys();
+    const raw = sessionStorage.getItem(SESSION_KEY);
     if (!raw) return null;
     const data: SessionData = JSON.parse(raw);
     if (Date.now() - data.timestamp > EXPIRATION_MS) {
@@ -42,10 +60,9 @@ export const carregarSessao = (): SessionData | null => {
 export const limparSessao = () => {
   try {
     sessionStorage.removeItem(SESSION_KEY);
-    localStorage.removeItem(SESSION_KEY);
-    localStorage.removeItem('cacuaco_admin_token');
-    localStorage.removeItem('cacuaco_active_user_session');
+    sessionStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem('cacuaco_active_user_session');
+    purgeLegacyLocalAuthKeys();
   } catch (e) {
     console.error('Erro ao limpar sessão:', e);
   }
@@ -62,8 +79,8 @@ export const obterTokenSessao = (): string | null => {
     if (sessao && !estaSessaoExpirada(sessao) && sessao.token) {
       return sessao.token;
     }
-    const legacy = localStorage.getItem('cacuaco_admin_token');
-    return legacy && legacy.trim() !== '' ? legacy.trim() : null;
+    const sessionToken = sessionStorage.getItem(TOKEN_KEY);
+    return sessionToken && sessionToken.trim() !== '' ? sessionToken.trim() : null;
   } catch {
     return null;
   }
@@ -72,10 +89,4 @@ export const obterTokenSessao = (): string | null => {
 export const atualizarTokenSessao = (token: string, user?: any) => {
   const atual = carregarSessao();
   guardarSessao(user ?? atual?.user ?? null, token, atual?.activeMainTab ?? 'dashboard');
-  try {
-    localStorage.setItem('cacuaco_admin_token', token);
-  } catch (e) {
-    console.error('Erro ao atualizar token de sessão:', e);
-  }
 };
-

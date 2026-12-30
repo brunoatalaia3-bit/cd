@@ -18,13 +18,11 @@ import {
   saveStoredProtocols,
   convocarCidadaoParaAssinatura,
   markAllSmsAsRead,
-  sincronizarComunicadosComFirestore,
-  sincronizarProtocolosComFirestore,
+  sincronizarComunicadosComMySQL,
+  sincronizarProtocolosComMySQL,
   CitizenProtocol
 } from '../../data/municipalStore';
-import { collection, onSnapshot } from 'firebase/firestore';
-import { db } from '../../firebase/config';
-import { isPhpModuleEnabled } from '../../services/phpApiClient';
+// Persistência exclusiva via PHP/MySQL (/api/v1/comunicados/* e /api/v1/protocolos/*)
 import { LISTA_DIRECOES_MUNICIPAIS, getDestinatariosPermitidosEnvio, matchesProtocolToDirecao, isMatchingDirecaoId, normalizeDirecaoId } from '../../utils/rbac';
 import { usePagination } from '../../hooks/usePagination';
 import { PaginationControls } from '../common/PaginationControls';
@@ -57,10 +55,8 @@ interface AdminComunicacoesSMSProps {
   userInstituicoesIds?: string[];
   userInstituicaoDesignada?: string;
   initialTab?: 'interno' | 'protocolos';
+  controlledWorkflowTab?: 'interno' | 'protocolos';
 }
-
-// PDF padrão em Base64 para download/visualização direta
-const SAMPLE_PDF_DATA_URL = 'data:application/pdf;base64,JVBERi0xLjQKJcTl8uXrp/Og0MTGCjQgMCBvYmoKPDwKL0NyZWF0b3IgKFBvcnRhbCBNdW5pY2lwYWwgZGUgQ2FjdWFjbyAtIEFkbWluaXN0cmHDp8OjbyBNdW5pY2lwYWwpCi9Qcm9kdWNlciAoR292ZXJubyBkZSBBbmdvbGEpCi9UaXRsZSAoRG9jdW1lbnRvIE9maWNpYWwgQWRtaW5pc3RyYXRpdm8pCj4+CmVuZG9iagoxIDAgb2JqCjw8Ci9UeXBlIC9DYXRhbG9nCi9QYWdlcyAyIDAgUgo+PgplbmRvYmoKMiAwIG9iago8PAovVHlwZSAvUGFnZXMKL0tpZHMgWzMgMCBSXQovQ291bnQgMQo+PgplbmRvYmoKMyAwIG9iago8PAovVHlwZSAvUGFnZQovUGFyZW50IDIgMCBSCi9NZWRpYUJveCBbMCAwIDU5NSA4NDJdCi9Db250ZW50cyA1IDAgUgovUmVzb3VyY2VzIDw8Ci9Gb250IDw8Ci9GMSA2IDAgUgo+Pgo+Pgo+PgplbmRvYmoKNiAwIG9iago8PAovVHlwZSAvRm9udAovU3VidHlwZSAvVHlwZTEKL0Jhc2VGb250IC9IZWx2ZXRpY2EKL0VuY29kaW5nIC9XaW5BbnNpRW5jb2RpbmcKPj4KZW5kb2JqCjUgMCBvYmoKPDwKL0xlbmd0aCAxNzUKPj4Kc3RyZWFtCkJUCi9GMSAxNCBUZgoxIDAgMCAxIDUwIDc3MCBUbQooUkVQw5pCTElDQSBERSBBTkdPTEEgLSBHT1ZFUk5PIExPQ0FMKSBUagowIC0yNSBUZAovRjEgMTIgVGYKKEFETUlOSVNUSkHDh8ODTyBNVU5JQ0lQQUwgREUgQ0FDVUFDTykgVGoKMCAtMzAgVGMKKERvY3VtZW50byBPZmljaWFsIGRlIEV4cGVkaWVudGUgZSBDb211bmljYcOnw6NvKSBUagpFVAplbmRzdHJlYW0KZW5kb2JqCnhyZWYKMCA3CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDEzNSAwMDAwMCBuIAowMDAwMDAwMTg0IDAwMDAwIG4gCjAwMDAwMDAyMzUgMDAwMDAgbiAKMDAwMDAwMDAxNSAwMDAwMCBuIAowMDAwMDAwNDI5IDAwMDAwIG4gCjAwMDAwMDAzMzYgMDAwMDAgbiAKdHJhaWxlcgo8PAovU2l6ZSA3Ci9Sb290IDEgMCBSCj4+CnN0YXJ0eHJlZgo2NTQKJSVFT0Y=';
 
 // Tipo unificado para exibição minimalista
 interface DocumentoProtocoloItem {
@@ -140,20 +136,25 @@ export const AdminComunicacoesSMS: React.FC<AdminComunicacoesSMSProps> = ({
   userCargo = 'Administrador Geral Municipal',
   userInstituicoesIds,
   userInstituicaoDesignada,
-  initialTab
+  initialTab,
+  controlledWorkflowTab
 }) => {
   const isAdminPlataforma = userRole === 'admin_plataforma' || userRole === 'gestor_conteudo';
 
-  // Aba ativa principal: 'interno' | 'protocolos'
-  const [activeWorkflowTab, setActiveWorkflowTab] = useState<'interno' | 'protocolos'>(
-    initialTab || (isAdminPlataforma ? 'interno' : 'interno')
+  // Aba ativa principal: 'interno' | 'protocolos' (controlada pelo menu lateral quando fornecida)
+  const [internalWorkflowTab, setInternalWorkflowTab] = useState<'interno' | 'protocolos'>(
+    controlledWorkflowTab || initialTab || (isAdminPlataforma ? 'interno' : 'interno')
   );
+  const activeWorkflowTab = controlledWorkflowTab ?? internalWorkflowTab;
+  const setActiveWorkflowTab = (next: 'interno' | 'protocolos') => setInternalWorkflowTab(next);
 
   useEffect(() => {
-    if (initialTab) {
-      setActiveWorkflowTab(initialTab);
+    if (controlledWorkflowTab) {
+      setInternalWorkflowTab(controlledWorkflowTab);
+    } else if (initialTab) {
+      setInternalWorkflowTab(initialTab);
     }
-  }, [initialTab]);
+  }, [initialTab, controlledWorkflowTab]);
   
   // Lista de Comunicados e Protocolos
   const [comunicados, setComunicados] = useState<ComunicadoInstitucional[]>([]);
@@ -233,78 +234,17 @@ export const AdminComunicacoesSMS: React.FC<AdminComunicacoesSMSProps> = ({
     markAllSmsAsRead();
     loadData();
 
-    const usePhpComunicados = isPhpModuleEnabled('comunicados');
-    const usePhpProtocolos = isPhpModuleEnabled('protocolos');
-
-    // Sincronização remota inicial com o Firestore (apenas quando modo PHP do módulo está desativado)
-    if (!usePhpComunicados) {
-      sincronizarComunicadosComFirestore().then(coms => {
-        setComunicados(coms);
-      }).catch(() => {});
-    }
-    if (!usePhpProtocolos) {
-      sincronizarProtocolosComFirestore().then(prots => {
-        setCitizenProtocols(prots);
-      }).catch(() => {});
-    }
-
-    // Escuta em tempo real do Cloud Firestore (desativada quando backend PHP do módulo está ativo)
-    let unsubComunicados = () => {};
-    let unsubProtocolos = () => {};
-    if (!usePhpComunicados) {
-      try {
-        unsubComunicados = onSnapshot(collection(db, 'comunicados_institucionais'), (snapshot) => {
-          if (snapshot.empty) {
-            setComunicados([]);
-            saveStoredComunicadosInstitucionais([]);
-          } else {
-            const list = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() } as ComunicadoInstitucional));
-            setComunicados(list);
-            saveStoredComunicadosInstitucionais(list);
-          }
-        }, (err) => console.warn('Erro ao escutar comunicados em tempo real:', err));
-      } catch {}
-    }
-
-    if (!usePhpProtocolos) {
-
-      try {
-        unsubProtocolos = onSnapshot(collection(db, 'protocolos'), (snapshot) => {
-          if (snapshot.empty) {
-            setCitizenProtocols([]);
-            saveStoredProtocols([]);
-          } else {
-            const localMap = new Map(getStoredProtocols().map(lp => [getProtocolDeduplicationKey(lp), lp]));
-            const rawList = snapshot.docs.map(docSnap => {
-              const data = docSnap.data() as any;
-              const protCode = data.protocolo || docSnap.id;
-              const localMatch = localMap.get(getProtocolDeduplicationKey({ id: docSnap.id, protocolo: protCode }));
-              return {
-                ...localMatch,
-                ...data,
-                id: docSnap.id,
-                protocolo: protCode,
-                anexos: (Array.isArray(data.anexos) && data.anexos.length > 0) ? data.anexos : (localMatch?.anexos || []),
-                documentoAnexo: data.documentoAnexo || localMatch?.documentoAnexo,
-                fichaOficialPdf: data.fichaOficialPdf || localMatch?.fichaOficialPdf,
-                documentoPdf: data.documentoPdf || localMatch?.documentoPdf,
-                fotoUrl: data.fotoUrl || localMatch?.fotoUrl,
-                dadosCriacaoEntidade: data.dadosCriacaoEntidade || localMatch?.dadosCriacaoEntidade
-              } as CitizenProtocol;
-            });
-            const list = deduplicateProtocols(rawList);
-            setCitizenProtocols(list);
-            saveStoredProtocols(list);
-          }
-        }, (err) => console.warn('Erro ao escutar protocolos em tempo real:', err));
-      } catch {}
-    }
+    // Sincronização exclusiva via API PHP/MySQL
+    sincronizarComunicadosComMySQL().then(coms => {
+      setComunicados(coms);
+    }).catch(() => {});
+    sincronizarProtocolosComMySQL().then(prots => {
+      setCitizenProtocols(prots);
+    }).catch(() => {});
 
     window.addEventListener('cacuaco_comunicados_changed', loadData);
     window.addEventListener('municipal_protocols_changed', loadData);
     return () => {
-      unsubComunicados();
-      unsubProtocolos();
       window.removeEventListener('cacuaco_comunicados_changed', loadData);
       window.removeEventListener('municipal_protocols_changed', loadData);
     };
@@ -350,21 +290,7 @@ export const AdminComunicacoesSMS: React.FC<AdminComunicacoesSMSProps> = ({
         dataUrl
       });
 
-      try {
-        const { salvarAnexoNoStorage } = await import('../../utils/attachmentStorage');
-        await salvarAnexoNoStorage({
-          id: docId,
-          nome: file.name,
-          tamanho,
-          tamanhoBytes: file.size,
-          tipoMime: 'application/pdf',
-          dataUrl,
-          dataUpload: new Date().toLocaleDateString('pt-PT'),
-          origem: 'admin_comunicacoes_sms'
-        });
-      } catch (errStorage) {
-        console.warn('Aviso ao persistir anexo PDF no storage:', errStorage);
-      }
+      // Anexo mantido apenas em memória/upload direto para o servidor PHP
     };
     reader.readAsDataURL(file);
   };
@@ -394,21 +320,7 @@ export const AdminComunicacoesSMS: React.FC<AdminComunicacoesSMSProps> = ({
         dataUrl
       });
 
-      try {
-        const { salvarAnexoNoStorage } = await import('../../utils/attachmentStorage');
-        await salvarAnexoNoStorage({
-          id: docId,
-          nome: file.name,
-          tamanho,
-          tamanhoBytes: file.size,
-          tipoMime: file.type || 'application/pdf',
-          dataUrl,
-          dataUpload: new Date().toLocaleDateString('pt-PT'),
-          origem: 'protocolo_utente_anexos'
-        });
-      } catch (errStorage) {
-        console.warn('Aviso ao persistir documentos do utente:', errStorage);
-      }
+      // Anexo mantido apenas em memória/upload direto para o servidor PHP
     };
     reader.readAsDataURL(file);
   };
@@ -644,11 +556,7 @@ export const AdminComunicacoesSMS: React.FC<AdminComunicacoesSMSProps> = ({
       }
     }
 
-    const finalPdf = formPdf || {
-      nome: `${formAssunto.trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 30) || 'Oficio'}.pdf`,
-      tamanho: '1.45 MB',
-      dataUrl: SAMPLE_PDF_DATA_URL
-    };
+    const finalPdf = formPdf || undefined;
 
     setTimeout(() => {
       const isAdmin = userRole === 'admin_geral' || userRole === 'administrador' || userRole === 'superadmin';
@@ -690,7 +598,6 @@ export const AdminComunicacoesSMS: React.FC<AdminComunicacoesSMSProps> = ({
           tipoComunicado: 'Ofício de Solicitação',
           cidadaoNome: formCidadaoNome.trim(),
           atendenteOrigemNome: formAtendenteNome.split('(')[0].trim(),
-          protocoloOriginal: `2026/${Math.floor(100 + Math.random() * 900)}`,
           documentoPdf: finalPdf,
           documentoAnexo: formDocAnexo || undefined,
           status: 'Recebido'
@@ -1159,11 +1066,7 @@ export const AdminComunicacoesSMS: React.FC<AdminComunicacoesSMSProps> = ({
           status: c.status,
           statusColor: isDespachado ? 'green' : 'yellow',
           statusLabel,
-          documentoPdf: c.documentoPdf || {
-            nome: `Processo_${c.numeroOficio.replace(/\//g, '_')}.pdf`,
-            tamanho: '1.20 MB',
-            dataUrl: SAMPLE_PDF_DATA_URL
-          },
+          documentoPdf: c.documentoPdf,
           documentoAnexo: c.documentoAnexo || (c.documentoPdf && !c.documentoPdf.nome.toLowerCase().includes('ficha') && !c.documentoPdf.nome.toLowerCase().includes('oficio_') && c.documentoPdf.dataUrl && c.documentoPdf.dataUrl.length >= 1500 && !c.documentoPdf.dataUrl.includes('JVBERi0xLjQKJcTl8uXrp/Og0MTGC') ? c.documentoPdf : undefined),
           fichaOficialPdf: c.fichaOficialPdf || {
             nome: `Ficha_Oficial_${protNum.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
@@ -1209,11 +1112,7 @@ export const AdminComunicacoesSMS: React.FC<AdminComunicacoesSMSProps> = ({
           status: c.status,
           statusColor: isDespachado ? 'green' : 'blue',
           statusLabel,
-          documentoPdf: c.documentoPdf || {
-            nome: `Oficio_${c.numeroOficio.replace(/\//g, '_')}.pdf`,
-            tamanho: '1.45 MB',
-            dataUrl: SAMPLE_PDF_DATA_URL
-          },
+          documentoPdf: c.documentoPdf,
           documentoAnexo: internalAnexo,
           fichaOficialPdf: c.fichaOficialPdf || {
             nome: `Ficha_Oficial_${(c.protocolo || c.numeroOficio).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
@@ -1774,49 +1673,65 @@ export const AdminComunicacoesSMS: React.FC<AdminComunicacoesSMSProps> = ({
         </div>
       ) : null}
 
-      {/* ABAS DE FLUXO & FILTRO POR ASSUNTO */}
-      <div className="bg-white p-2.5 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        {/* Abas: [ Envio Direto ] e [ Protocolos de Utentes ] */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          <button
-            type="button"
-            onClick={() => setActiveWorkflowTab('interno')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeWorkflowTab === 'interno'
-                ? 'bg-slate-900 text-white shadow-2xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
-            }`}
-          >
-            <Mail className="w-4 h-4" />
-            <span>{isAdminPlataforma ? 'Envio Direto' : (activeWorkflowTab === 'interno' ? 'Envio Direto' : 'Envio Direto (Interno)')}</span>
-            <span className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
-              activeWorkflowTab === 'interno' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
-            }`}>
-              {countInterno}
-            </span>
-          </button>
+      {/* BARRA DE FERRAMENTAS: ABAS LOCAIS (APENAS QUANDO AUTÓNOMO) & PESQUISA */}
+      <div className="bg-white p-3 rounded-xl border border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {!controlledWorkflowTab ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveWorkflowTab('interno')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-all flex items-center gap-2 whitespace-nowrap ${
+                activeWorkflowTab === 'interno'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+              }`}
+            >
+              <Mail className="w-4 h-4" />
+              <span>{isAdminPlataforma ? 'Envio Direto' : 'Envio Direto (Interno)'}</span>
+              <span className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
+                activeWorkflowTab === 'interno' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
+              }`}>
+                {countInterno}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveWorkflowTab('protocolos')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeWorkflowTab === 'protocolos'
-                ? 'bg-slate-900 text-white shadow-2xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
-            }`}
-          >
-            <ClipboardList className="w-4 h-4" />
-            <span>Protocolos de Munícipes</span>
-            <span className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
-              activeWorkflowTab === 'protocolos' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
-            }`}>
-              {countProtocolos}
+            <button
+              type="button"
+              onClick={() => setActiveWorkflowTab('protocolos')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-all flex items-center gap-2 whitespace-nowrap ${
+                activeWorkflowTab === 'protocolos'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+              }`}
+            >
+              <ClipboardList className="w-4 h-4" />
+              <span>Protocolos de Munícipes</span>
+              <span className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
+                activeWorkflowTab === 'protocolos' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
+              }`}>
+                {countProtocolos}
+              </span>
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 min-w-0">
+            {activeWorkflowTab === 'protocolos' ? (
+              <ClipboardList className="w-4 h-4 text-[#1054A3] shrink-0" />
+            ) : (
+              <Mail className="w-4 h-4 text-[#1054A3] shrink-0" />
+            )}
+            <span className="text-xs font-bold text-slate-900 truncate">
+              {activeWorkflowTab === 'protocolos'
+                ? `Protocolos de Munícipes (${countProtocolos})`
+                : isAdminPlataforma
+                ? `Envio Direto (${countInterno})`
+                : `Envio Direto Interno (${countInterno})`}
             </span>
-          </button>
-        </div>
+          </div>
+        )}
 
         {/* Campo de pesquisa e botão de envio interno */}
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
           <div className="relative flex-1 sm:w-64 min-w-0">
             <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
             <input
@@ -2589,20 +2504,6 @@ export const AdminComunicacoesSMS: React.FC<AdminComunicacoesSMSProps> = ({
                               className="hidden"
                             />
                           </label>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFormPdf({
-                                nome: `Ficha_Oficial_${formAssunto.trim().replace(/\s+/g, '_') || 'Protocolo'}.pdf`,
-                                tamanho: '1.45 MB',
-                                dataUrl: SAMPLE_PDF_DATA_URL
-                              });
-                            }}
-                            className="mt-1.5 text-[11px] text-[#1054A3] hover:underline font-semibold block"
-                          >
-                            + Gerar e anexar modelo oficial timbrado em PDF
-                          </button>
                         </div>
                       )}
                     </div>
@@ -2688,20 +2589,6 @@ export const AdminComunicacoesSMS: React.FC<AdminComunicacoesSMSProps> = ({
                             className="hidden"
                           />
                         </label>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFormPdf({
-                              nome: `${formAssunto.trim().replace(/\s+/g, '_') || 'Documento_Oficial'}.pdf`,
-                              tamanho: '1.45 MB',
-                              dataUrl: SAMPLE_PDF_DATA_URL
-                            });
-                          }}
-                          className="mt-1 text-[11px] text-[#1054A3] hover:underline font-semibold block"
-                        >
-                          + Anexar modelo oficial pré-gerado em PDF
-                        </button>
                       </div>
                     )}
                   </div>

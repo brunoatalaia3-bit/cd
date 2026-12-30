@@ -71,6 +71,7 @@ try {
             (:cid, :tdest, :uid, :dir, :inst, 'nao_lido')"
     );
 
+    $inseridos = 0;
     foreach ($destinatarios as $d) {
         if (!is_array($d)) {
             continue;
@@ -79,19 +80,53 @@ try {
         if (!in_array($tdest, ['utilizador', 'direcao', 'instituicao', 'todos'], true)) {
             continue;
         }
+        $tUid = $tdest === 'utilizador' && isset($d['utilizador_id']) && (int)$d['utilizador_id'] > 0 ? (int)$d['utilizador_id'] : null;
+        $tDir = $tdest === 'direcao' && isset($d['direcao_id']) && (int)$d['direcao_id'] > 0 ? (int)$d['direcao_id'] : null;
+        $tInst = $tdest === 'instituicao' && isset($d['instituicao_id']) && (int)$d['instituicao_id'] > 0 ? (int)$d['instituicao_id'] : null;
+
+        if ($tdest === 'utilizador' && $tUid === null) {
+            continue;
+        }
+        if ($tdest === 'direcao' && $tDir === null) {
+            continue;
+        }
+        if ($tdest === 'instituicao' && $tInst === null) {
+            continue;
+        }
+
         $destIns->execute([
             ':cid'   => $comId,
             ':tdest' => $tdest,
-            ':uid'   => $tdest === 'utilizador' && isset($d['utilizador_id']) ? (int)$d['utilizador_id'] : null,
-            ':dir'   => $tdest === 'direcao' && isset($d['direcao_id']) ? (int)$d['direcao_id'] : null,
-            ':inst'  => $tdest === 'instituicao' && isset($d['instituicao_id']) ? (int)$d['instituicao_id'] : null,
+            ':uid'   => $tUid,
+            ':dir'   => $tDir,
+            ':inst'  => $tInst,
         ]);
+        $inseridos++;
+
+        if ($tdest === 'utilizador' || $tdest === 'direcao') {
+            createNotification(
+                $db,
+                "Novo comunicado: {$assunto}",
+                mb_substr($mensagem, 0, 200),
+                $prioridade === 'urgente' ? 'critico' : 'info',
+                $tUid,
+                $tDir,
+                null,
+                'comunicados',
+                $comId
+            );
+        }
+    }
+
+    if ($inseridos === 0) {
+        $db->rollBack();
+        sendJsonResponse(false, 'Nenhum destinatário válido foi fornecido para o comunicado.', null, 422);
     }
 
     logAudit($db, $user['id'], 'COMUNICADO_ENVIADO', 'comunicacoes', 'comunicados', $comId, "Comunicado enviado: {$assunto}.");
     $db->commit();
 
-    sendJsonResponse(true, 'Comunicado enviado com sucesso.', ['id' => $comId], 201);
+    sendJsonResponse(true, 'Comunicado enviado com sucesso.', ['id' => $comId, 'destinatarios_inseridos' => $inseridos], 201);
 } catch (Throwable $e) {
     if (isset($db) && $db instanceof PDO && $db->inTransaction()) {
         $db->rollBack();

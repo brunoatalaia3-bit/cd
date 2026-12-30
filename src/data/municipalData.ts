@@ -1,51 +1,35 @@
 import { ServicePageData, NewsItem, GovMember, StatisticItem, AlertItem } from '../types';
 
-export const statisticsList: StatisticItem[] = [
-  { count: "45", label: "Escolas Públicas", iconName: "GraduationCap" },
-  { count: "18", label: "Postos de Saúde", iconName: "HeartPulse" },
-  { count: "12", label: "Mercados Municipais", iconName: "Store" },
-  { count: "350+", label: "Serviços Efetuados/Dia", iconName: "FileCheck" },
-  { count: "85", label: "Projetos de Desenvolvimento", iconName: "Hammer" }
-];
+export const statisticsList: StatisticItem[] = [];
 
 export const alertsList: AlertItem[] = [];
 
-export const newsList: NewsItem[] = [
-  {
-    id: "noticia-oficial-1",
-    title: "Administração Municipal de Cacuaco Reforça Modernização dos Serviços e Atendimento ao Munícipe",
-    summary: "O Administrador Municipal Fernando Francisco João e a sua equipa avaliaram as novas medidas de atendimento, requalificação de vias e proximidade comunitária nos distritos de Cacuaco.",
-    content: "O Administrador Municipal de Cacuaco, Fernando Francisco João, acompanhado pelos Administradores Adjuntos e directores municipais, realizou uma reunião de trabalho e visita técnica de acompanhamento aos serviços de atendimento ao público e infraestruturas prioritárias do município.\n\nDurante a jornada, foram avaliados os progressos nos canais de atendimento e encaminhamento de protocolos, a desburocratização de certidões e licenciamentos, bem como as intervenções em curso nas vias de acesso, iluminação pública e saneamento nos distritos urbanos de Cacuaco Sede, Kikolo e Mulenvos.\n\nA Administração Municipal de Cacuaco reafirma o compromisso com a transparência, rigor e proximidade a todos os cidadãos, incentivando o uso dos canais oficiais e digitais de informação.",
-    date: "26 de Setembro de 2026",
-    category: "Institucional",
-    image: "/adm_fernando_joao_1783077231745.jpg"
-  }
-];
+export const newsList: NewsItem[] = [];
 
 export const govMembersList: GovMember[] = [
   {
     name: "Fernando Francisco João",
     role: "Administrador Municipal de Cacuaco",
     bio: "Responsável máximo pela governação local, focado no planeamento estratégico, modernização administrativa, proximidade ao cidadão e desenvolvimento sustentável das infraestruturas de Cacuaco.",
-    photo: "/fernando_francisco_joao.jpg"
+    photo: ""
   },
   {
     name: "Alcrésia dos Santos Silva Fernando Cavala",
     role: "Administradora Adjunta para a Área Política, Social e da Comunidade de Cacuaco",
     bio: "Coordena e supervisiona as políticas públicas municipais de saúde, educação, ação social, igualdade, juventude e desporto, e a relação permanente com comissões de moradores e comunidades locais de Cacuaco.",
-    photo: "/alcresia_cavala.jpg"
+    photo: ""
   },
   {
     name: "Almeida José Inácio",
     role: "Administrador Adjunto para a Área Económica e Financeira de Cacuaco",
     bio: "Supervisiona a execução orçamental, gestão financeira, arrecadação de receitas municipais, fomento ao comércio, indústria, agricultura e pescas de Cacuaco.",
-    photo: "/almeida_inacio.jpg"
+    photo: ""
   },
   {
     name: "Evandro Massaki Matias Paim",
     role: "Administrador Adjunto para a Área Técnica, Infra-estruturas e Serviços Comunitários de Cacuaco",
     bio: "Supervisiona o planeamento e execução de obras públicas, ordenamento urbano, projetos de saneamento e vias, iluminação pública e serviços comunitários essenciais de Cacuaco.",
-    photo: "/evandro_paim.jpg"
+    photo: ""
   }
 ];
 
@@ -77,7 +61,7 @@ export const servicePagesData: Record<string, ServicePageData> = {
     id: "educacao",
     title: "Escolas e Educação",
     description: "Gerir e desenvolver o sistema de ensino básico e secundário no Cacuaco, garantindo o acesso universal, a qualidade pedagógica e a manutenção das instalações escolares.",
-    heroImage: "/escola_moderna_1783077275597.jpg",
+    heroImage: "",
     bannerQuote: "A educação é a ferramenta mais poderosa para transformar a nossa comunidade e garantir o progresso social de Cacuaco.",
     cards: [
       {
@@ -114,17 +98,13 @@ export const servicePagesData: Record<string, ServicePageData> = {
     usefulContacts: [
       { name: "Direção Municipal da Educação de Cacuaco", phone: "+244 923 456 781", email: "educacao@administracaocacuaco.gov.ao", address: "Rua Direita de Cacuaco, Edifício Administrativo" }
     ],
-    gallery: [
-      { image: "/escola_ndala_muleba_1783077246437.jpg", caption: "Escola do Ensino Primário Nº 4002 - Ndala Muleba (Infraestrutura antiga a ser reabilitada)" },
-      { image: "/escola_visita_1783077261303.jpg", caption: "Visita de fiscalização técnica e acompanhamento às novas infraestruturas escolares" },
-      { image: "/escola_moderna_1783077275597.jpg", caption: "Novo complexo escolar secundário de Cacuaco construído recentemente" }
-    ]
+    gallery: []
   },
   "saude": {
     id: "saude",
     title: "Postos e Centros de Saúde",
     description: "Cuidar da saúde da nossa população através de uma rede de centros de atendimento primário, campanhas de imunização preventiva, consultas materno-infantis e distribuição de medicamentos essenciais.",
-    heroImage: "/hospital_geral_cacuaco_1783077288761.jpg",
+    heroImage: "",
     bannerQuote: "Uma comunidade saudável é a base para o desenvolvimento económico e o bem-estar social de todas as famílias de Cacuaco.",
     cards: [
       {
@@ -173,15 +153,13 @@ export const servicePagesData: Record<string, ServicePageData> = {
       { name: "Repartição Municipal de Saúde de Cacuaco", phone: "+244 923 456 782", email: "saude@administracaocacuaco.gov.ao" },
       { name: "Hospital Geral de Cacuaco Heróis de Kibando", phone: "+244 912 345 678", address: "Vila Sede, Cacuaco" }
     ],
-    gallery: [
-      { image: "/hospital_geral_cacuaco_1783077288761.jpg", caption: "Hospital Geral de Cacuaco Heróis de Kibando - Nova unidade hospitalar de alta tecnologia no município" }
-    ]
+    gallery: []
   },
   "acao-social": {
     id: "acao-social",
     title: "Apoio e Ação Social",
     description: "Proteger e integrar os cidadãos e famílias em situação de vulnerabilidade extrema, através de programas de inclusão produtiva, apoio à terceira idade, infância e distribuição de recursos de emergência social.",
-    heroImage: "/cacuaco_sede_banner_1790785538665.jpg",
+    heroImage: "",
     bannerQuote: "Nenhum cidadão de Cacuaco deve ser deixado para trás. A solidariedade e a justiça social guiam o nosso trabalho diário.",
     cards: [
       {
@@ -215,7 +193,7 @@ export const servicePagesData: Record<string, ServicePageData> = {
     id: "urbanismo",
     title: "Urbanismo e Licenciamento",
     description: "Planear o ordenamento territorial, fiscalizar as normas de construção civil e instruir os processos de concessão de licenças para fins habitacionais, industriais e comerciais.",
-    heroImage: "/IMG-20260703-WA0032.jpg",
+    heroImage: "",
     bannerQuote: "Edificar com ordem, segurança e respeito pelo plano diretor municipal garante um Cacuaco estruturado para o futuro.",
     cards: [
       {
@@ -262,7 +240,7 @@ export const servicePagesData: Record<string, ServicePageData> = {
     id: "infraestruturas",
     title: "Vias e Infraestruturas",
     description: "Coordenar a manutenção de estradas vicinais, terraplenagem, expansão das redes de iluminação pública e requalificação dos espaços urbanos degradados nos distritos.",
-    heroImage: "/IMG-20260703-WA0032.jpg",
+    heroImage: "",
     bannerQuote: "Melhorar a mobilidade urbana e as infraestruturas de apoio é abrir as portas para o progresso económico e a qualidade de vida.",
     cards: [
       {
@@ -295,7 +273,7 @@ export const servicePagesData: Record<string, ServicePageData> = {
     id: "agua-energia",
     title: "Água e Energia",
     description: "Acompanhar e expandir a distribuição de eletricidade e água potável, gerindo chafarizes públicos nas zonas periurbanas e coordenando redes com a EPAL e a ENDE.",
-    heroImage: "/cacuaco_sede_banner_1790785538665.jpg",
+    heroImage: "",
     bannerQuote: "Água potável nas torneiras e energia estável nas casas são dignidade e direitos fundamentais da nossa população.",
     cards: [
       {
@@ -328,7 +306,7 @@ export const servicePagesData: Record<string, ServicePageData> = {
     id: "ambiente",
     title: "Saneamento e Ambiente",
     description: "Proteger a biodiversidade local, gerir o plano de recolha e tratamento de resíduos urbanos, preservar a zona costeira de Cacuaco e promover a arborização pública.",
-    heroImage: "/IMG-20260703-WA0032.jpg",
+    heroImage: "",
     bannerQuote: "Preservar o nosso ecossistema e manter as nossas ruas limpas é garantir um futuro sustentável para as próximas gerações.",
     cards: [
       {
@@ -361,7 +339,7 @@ export const servicePagesData: Record<string, ServicePageData> = {
     id: "agricultura",
     title: "Agricultura e Pescas",
     description: "Promover a autossuficiência alimentar através do apoio às cooperativas agrícolas locais, distribuição de insumos e assistência técnica aos pescadores artesanais da orla marítima.",
-    heroImage: "/cacuaco_sede_banner_1790785538665.jpg",
+    heroImage: "",
     bannerQuote: "A terra e o mar de Cacuaco sustentam milhares de famílias e alimentam a província de Luanda com dedicação e brio.",
     cards: [
       {
@@ -394,7 +372,7 @@ export const servicePagesData: Record<string, ServicePageData> = {
     id: "comercio",
     title: "Comércio e Licenciamento Comercial",
     description: "Fomentar a atividade comercial organizada, facilitar a emissão do Alvará Comercial e garantir o bom funcionamento dos mercados municipais, combatendo a venda desordenada.",
-    heroImage: "/IMG-20260703-WA0032.jpg",
+    heroImage: "",
     bannerQuote: "Apoiar os empreendedores locais e formalizar o comércio fortalece a economia interna e gera empregos dignos no Cacuaco.",
     cards: [
       {
@@ -436,7 +414,7 @@ export const servicePagesData: Record<string, ServicePageData> = {
     id: "turismo",
     title: "Turismo e Património Local",
     description: "Divulgar as potencialidades turísticas de Cacuaco, desde as nossas praias ao património histórico e cultural, promovendo o município como destino acolhedor e dinâmico.",
-    heroImage: "/cacuaco_sede_banner_1790785538665.jpg",
+    heroImage: "",
     bannerQuote: "Cacuaco tem encantos naturais e um património rico esperando para ser descoberto por visitantes nacionais e internacionais.",
     cards: [
       {
@@ -469,7 +447,7 @@ export const servicePagesData: Record<string, ServicePageData> = {
     id: "cultura",
     title: "Cultura e Desporto",
     description: "Preservar a identidade sociocultural de Cacuaco, dinamizar o carnaval municipal, apoiar criadores artísticos e incentivar o desporto amador e de formação.",
-    heroImage: "/adm_cacuaco_wide_hero_1790785522710.jpg",
+    heroImage: "",
     bannerQuote: "A arte, o ritmo e o desporto unem os cidadãos de Cacuaco e celebram a riqueza da nossa alma e juventude.",
     cards: [
       {
@@ -502,7 +480,7 @@ export const servicePagesData: Record<string, ServicePageData> = {
     id: "juventude",
     title: "Juventude e Empreendedorismo",
     description: "Incentivar a inserção de jovens na vida ativa, apoiar iniciativas de formação profissionalizante e promover eventos de inovação e desenvolvimento juvenil.",
-    heroImage: "/adm_cacuaco_wide_hero_1790785522710.jpg",
+    heroImage: "",
     bannerQuote: "A juventude de Cacuaco é o motor da inovação e o agente principal para o desenvolvimento sustentável da nossa pátria.",
     cards: [
       {
@@ -535,7 +513,7 @@ export const servicePagesData: Record<string, ServicePageData> = {
     id: "protecao-civil",
     title: "Bombeiros e Proteção Civil",
     description: "Garantir a prevenção de riscos coletivos, mitigar os efeitos de calamidades ou inundações e prestar socorro imediato a incêndios e acidentes rodoviários ou marítimos.",
-    heroImage: "/IMG-20260703-WA0032.jpg",
+    heroImage: "",
     bannerQuote: "Prevenir e socorrer com bravura e rapidez para proteger as vidas e os bens de cada cidadão de Cacuaco.",
     cards: [
       {

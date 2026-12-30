@@ -1,11 +1,16 @@
 <?php
 /**
- * CONFIGURAÇÃO CENTRALIZADA E SEGURA — API v1 (Cacuaco Digital)
- * Lê exclusivamente variáveis de ambiente do servidor ou ficheiro opcional config.local.php
- * (nunca versionado no Git). Zero credenciais hardcoded.
+ * CONFIGURAÇÃO CENTRALIZADA E SEGURA — API v1 (Cacuaco ITTTIC / AngoWeb)
+ * Lê exclusivamente variáveis de ambiente do servidor ou ficheiro privado config.local.php
+ * (nunca versionado no Git). Zero credenciais hardcoded neste ficheiro.
  */
 
-date_default_timezone_set('UTC');
+if (PHP_SAPI !== 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && realpath(__FILE__) === realpath((string)$_SERVER['SCRIPT_FILENAME'])) {
+    http_response_code(403);
+    exit('Acesso negado.');
+}
+
+date_default_timezone_set('Africa/Luanda');
 
 $localConfig = [];
 $localConfigPath = __DIR__ . '/config.local.php';
@@ -16,9 +21,35 @@ if (is_file($localConfigPath)) {
     }
 }
 
+$dotEnvConfig = [];
+$dotEnvPath = dirname(__DIR__, 2) . '/.env';
+if (is_file($dotEnvPath) && is_readable($dotEnvPath)) {
+    $lines = @file($dotEnvPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    if (is_array($lines)) {
+        foreach ($lines as $rawLine) {
+            $line = trim($rawLine);
+            if ($line === '' || $line[0] === '#' || strpos($line, '=') === false) {
+                continue;
+            }
+            [$k, $v] = explode('=', $line, 2);
+            $k = trim($k);
+            // Ignora variáveis exclusivas do frontend Vite e chaves inválidas
+            if ($k === '' || strpos($k, 'VITE_') === 0 || !preg_match('/^[A-Z][A-Z0-9_]*$/', $k)) {
+                continue;
+            }
+            $v = trim($v);
+            $len = strlen($v);
+            if ($len >= 2 && (($v[0] === '"' && $v[$len - 1] === '"') || ($v[0] === "'" && $v[$len - 1] === "'"))) {
+                $v = substr($v, 1, -1);
+            }
+            $dotEnvConfig[$k] = $v;
+        }
+    }
+}
+
 function apiEnv(string $key, string $default = ''): string
 {
-    global $localConfig;
+    global $localConfig, $dotEnvConfig;
     $envVal = getenv($key);
     if ($envVal !== false && $envVal !== '') {
         return (string)$envVal;
@@ -29,10 +60,17 @@ function apiEnv(string $key, string $default = ''): string
     if (isset($localConfig[$key]) && $localConfig[$key] !== '') {
         return (string)$localConfig[$key];
     }
+    if (isset($dotEnvConfig[$key]) && $dotEnvConfig[$key] !== '') {
+        return (string)$dotEnvConfig[$key];
+    }
     return $default;
 }
 
+define('API_LOCAL_CONFIG_EXISTS', is_file($localConfigPath));
+define('API_DOTENV_EXISTS', is_file($dotEnvPath));
 define('APP_ENV', apiEnv('APP_ENV', 'production'));
+define('APP_TIMEZONE', apiEnv('APP_TIMEZONE', 'Africa/Luanda'));
+@date_default_timezone_set(APP_TIMEZONE !== '' ? APP_TIMEZONE : 'Africa/Luanda');
 define('DB_HOST', apiEnv('DB_HOST'));
 define('DB_PORT', apiEnv('DB_PORT', '3306'));
 define('DB_NAME', apiEnv('DB_NAME'));
@@ -85,10 +123,21 @@ function isOriginAllowed(string $origin): bool
     if ($host === '') {
         return false;
     }
-    $originHost = parse_url($origin, PHP_URL_HOST) ?: '';
+    $originHost = (string)(parse_url($origin, PHP_URL_HOST) ?: '');
     $originPort = parse_url($origin, PHP_URL_PORT);
     $originHostPort = $originPort ? "{$originHost}:{$originPort}" : $originHost;
-    return strcasecmp($originHostPort, $host) === 0 || strcasecmp($originHost, $host) === 0;
+    if (strcasecmp($originHostPort, $host) === 0) {
+        return true;
+    }
+    // Em desenvolvimento local, permite comunicação entre portas loopback (ex.: Vite :3000 -> XAMPP :80)
+    if (APP_ENV === 'development') {
+        $loopbackHosts = ['localhost', '127.0.0.1', '[::1]'];
+        $serverHostOnly = strtolower((string)preg_replace('/:\d+$/', '', $host));
+        if (in_array(strtolower($originHost), $loopbackHosts, true) && in_array($serverHostOnly, $loopbackHosts, true)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // Cabeçalhos de segurança e CORS restrito com suporte a credentials (sem wildcard '*')

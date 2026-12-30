@@ -25,6 +25,7 @@ import {
   getDefaultDirectorPhoto
 } from '../../data/direcoesEntidadesData';
 import { HealthFacility, UserAccountItem } from '../../types';
+import { SafeImage } from '../common/SafeImage';
 import { resolveDirecaoConfigKey } from '../../utils/rbac';
 import {
   descarregarSomenteFichaOficial,
@@ -342,7 +343,7 @@ export const AdminDirecoesExecutivas: React.FC<AdminDirecoesExecutivasProps> = (
       subtitulo: selectedDirecao ? `${selectedDirecao.nome} (${selectedDirecao.sigla})` : 'Direção Municipal de Cacuaco',
       numeroProtocolo: `DOC-${doc.id.toUpperCase()}`,
       cidadaoNome: doc.autor || selectedDirecao?.director || 'Direção Municipal',
-      cidadaoTelefone: selectedDirecao?.directorTelefone || '+244 923 000 000',
+      cidadaoTelefone: selectedDirecao?.directorTelefone || '',
       cidadaoEmail: selectedDirecao?.directorEmail,
       distrito: 'Cacuaco',
       bairro: selectedDirecao?.localizacao || 'Vila Sede',
@@ -500,7 +501,7 @@ export const AdminDirecoesExecutivas: React.FC<AdminDirecoesExecutivasProps> = (
           </div>
 
           {/* Abas Internas da Direção */}
-          <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
             <button
               onClick={() => setActiveSubView('unidades')}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
@@ -1082,11 +1083,13 @@ export const AdminDirecoesExecutivas: React.FC<AdminDirecoesExecutivasProps> = (
                 </div>
 
                 <div className="flex items-center gap-3">
-                  <img
-                    src={selectedUnidadeDetalhe.lideranca.foto || getDefaultDirectorPhoto(0)}
+                  <SafeImage
+                    src={selectedUnidadeDetalhe.lideranca.foto}
                     alt={selectedUnidadeDetalhe.lideranca.nome}
+                    fallbackType="person"
                     className="w-12 h-12 rounded-full object-cover border-2 border-[#1054A3] shrink-0 bg-white"
-                    onError={(e) => { (e.target as HTMLImageElement).src = getDefaultDirectorPhoto(0); }}
+                    placeholderClassName="w-12 h-12 rounded-full bg-slate-100 text-slate-400 border border-slate-200 flex items-center justify-center shrink-0"
+                    iconClassName="w-5 h-5"
                   />
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
